@@ -1,0 +1,12 @@
+{
+  "name": "dataresq/backup-manager",
+  "description": "Local SQL Server backup management dissertation project",
+  "type": "project",
+  "require": {
+    "php": ">=8.4",
+    "ext-pdo": "*",
+    "ext-pdo_sqlsrv": "*",
+    "ext-session": "*"
+  },
+  "scripts": { "test": "php tests/run.php" }
+}
