@@ -52,17 +52,21 @@ final class Config
         return (int) $value;
     }
 
-    public function managedDatabases(): array
+    public function initialDatabaseApprovals(): array
     {
-        $scope = array_values(array_unique(array_filter(array_map('trim', explode(',', $this->get('MANAGED_DATABASES'))),
+        return array_values(array_unique(array_filter(array_map('trim', explode(',', $this->get('MANAGED_DATABASES'))),
             static fn (string $name): bool => $name !== '')));
-        return $this->workspace['approved_databases'] ?? $scope;
+    }
+
+    public function approvedDatabases(): array
+    {
+        return $this->workspace['approved_databases'] ?? $this->initialDatabaseApprovals();
     }
 
     public function withWorkspace(array $approved, string $directory, string $timezone): self
     {
         return new self($this->values, $this->root, [
-            'approved_databases' => array_values(array_intersect($this->managedDatabases(), $approved)),
+            'approved_databases' => $approved,
             'BACKUP_DIRECTORY' => $directory,
             'APP_TIMEZONE' => $timezone,
         ]);

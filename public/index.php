@@ -22,7 +22,8 @@ $title = $pages[$page] ?? 'Page not found';
 $error = null;
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
-$databases = $operations = $backups = $audit = $scope = [];
+$databases = $operations = $backups = $audit = [];
+$approvalCandidates = null;
 $settingsData = null;
 $summary = array_fill_keys(OperationFilter::STATUSES, 0);
 $verifiedCount = 0;
@@ -105,7 +106,7 @@ try {
                         $backupId = Security::postString($_POST, 'backup_id');
                         $target = trim(Security::postString($_POST, 'target'));
                         $backup = Security::uuidValid($backupId) ? $store->verifiedBackup($backupId) : null;
-                        if ($backup === null || !DatabaseCatalog::permitted($backup['database_name'], $config->managedDatabases(),
+                        if ($backup === null || !DatabaseCatalog::permitted($backup['database_name'], $config->approvedDatabases(),
                             $config->get('DB_DATABASE'))) {
                             throw new DomainException('Choose a verified backup from an approved database.');
                         }
@@ -155,10 +156,10 @@ try {
             $operations = iterator_to_array($store->matching(new OperationFilter(), 5));
         }
         if ($page === 'restore') {
-            $backups = $store->verifiedBackups($config->managedDatabases());
+            $backups = $store->verifiedBackups($config->approvedDatabases());
         }
         if ($page === 'settings') {
-            $scope = $settings->scope();
+            $approvalCandidates = $settings->approvalCandidates($settingsData['approved_databases']);
             $audit = $settings->audit();
         }
         if (in_array($page, ['history', 'reports'], true) && $error === null) {

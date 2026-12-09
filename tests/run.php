@@ -112,6 +112,13 @@ test('Database allowlist fails closed and excludes metadata/system databases', s
     check(DatabaseCatalog::permitted('Sales', ['Sales'], 'DataResQ_Metadata'));
 });
 
+test('Saved workspace approvals can include databases outside the initial approvals', static function () use ($temporary): void {
+    $config = new Config(['MANAGED_DATABASES' => 'DataResQ_Demo'], $temporary);
+    $effective = $config->withWorkspace(['New source'], 'C:\\DataResQ\\Backups', 'Asia/Kolkata');
+    check($effective->approvedDatabases() === ['New source']);
+    check($config->withWorkspace([], 'C:\\DataResQ\\Backups', 'Asia/Kolkata')->approvedDatabases() === []);
+});
+
 test('SQL identifiers escape delimiters and reject control characters', static function (): void {
     check(Database::identifier('Sales]2026') === '[Sales]]2026]');
     check(Database::identifier("x]; DROP DATABASE master;--") === '[x]]; DROP DATABASE master;--]');
@@ -304,8 +311,11 @@ test('Every page template renders without PHP warnings', static function () use 
     $pageNumber = 1;
     $hasNext = $print = false;
     $backups = [['id' => uuid(), 'database_name' => '<Demo>', 'verified_at' => '2026-12-08 10:00:00']];
-    $scope = ['DataResQ_Demo'];
-    $settingsData = ['revision' => 1, 'approved_databases' => $scope,
+    $approvalCandidates = [
+        ['name' => 'DataResQ_Demo', 'state_desc' => 'ONLINE', 'is_read_only' => 0],
+        ['name' => 'New source', 'state_desc' => 'ONLINE', 'is_read_only' => 1],
+    ];
+    $settingsData = ['revision' => 1, 'approved_databases' => ['DataResQ_Demo'],
         'backup_directory' => 'C:\\DataResQ\\Backups', 'display_timezone' => 'Asia/Kolkata'];
     $audit = [];
     $databases = [['name' => '<Demo>', 'state_desc' => 'ONLINE', 'recovery_model_desc' => 'SIMPLE', 'is_read_only' => 0]];
@@ -326,6 +336,11 @@ test('Every page template renders without PHP warnings', static function () use 
             } finally { ob_end_clean(); }
             check(strlen($content) > 0);
             check(!str_contains($content, '<unsafe>'));
+            if ($view === 'settings') {
+                check(preg_match('/value="DataResQ_Demo"\s+checked/', $content) === 1);
+                check(preg_match('/value="New source"\s*>/', $content) === 1);
+                check(str_contains($content, 'Read only'));
+            }
             ob_start();
             try { require dirname(__DIR__) . '/views/layout.php'; } finally { ob_end_clean(); }
         }

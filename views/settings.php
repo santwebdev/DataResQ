@@ -2,7 +2,7 @@
     <div><h1>Configuration</h1><p class="muted">Manage approvals, backup storage, and display preferences.</p></div>
 </div>
 <div class="form-grid">
-    <?php if ($settingsData !== null): ?>
+    <?php if ($settingsData !== null && $approvalCandidates !== null): ?>
         <section class="panel form-panel">
             <h2>Workspace settings</h2>
             <form method="post" action="<?= e(url('settings')) ?>" class="stack">
@@ -11,12 +11,19 @@
                 <input type="hidden" name="revision" value="<?= e($settingsData['revision']) ?>">
                 <fieldset class="approval-list">
                     <legend>Approved source databases</legend>
-                    <p class="field-note">Available names come from MANAGED_DATABASES in the server configuration.</p>
-                    <?php foreach ($scope as $name): ?>
-                        <label><input type="checkbox" name="approved[]" value="<?= e($name) ?>"
-                            <?= in_array($name, $settingsData['approved_databases'], true) ? 'checked' : '' ?>><?= e($name) ?></label>
+                    <p class="field-note">Approve databases discovered on this SQL Server for backup and restore. <a class="text-link" href="<?= e(url('settings')) ?>">Refresh database list</a></p>
+                    <?php foreach ($approvalCandidates as $database): ?>
+                        <?php $name = $database['name']; ?>
+                        <label>
+                            <input type="checkbox" name="approved[]" value="<?= e($name) ?>"
+                                <?= in_array($name, $settingsData['approved_databases'], true) ? 'checked' : '' ?>>
+                            <span><?= e($name) ?>
+                                <small class="cell-note"><?= e($database['state_desc'] === null ? 'Unavailable on this connection'
+                                    : operationStatus(strtolower($database['state_desc'])) . ($database['is_read_only'] ? ' · Read only' : '')) ?></small>
+                            </span>
+                        </label>
                     <?php endforeach ?>
-                    <?php if ($scope === []): ?><p>No source databases are configured.</p><?php endif ?>
+                    <?php if ($approvalCandidates === []): ?><p>No user databases are visible on this SQL Server.</p><?php endif ?>
                 </fieldset>
                 <label for="backup_directory">Backup directory on the SQL Server host</label>
                 <input id="backup_directory" name="backup_directory" maxlength="180" required value="<?= e($settingsData['backup_directory']) ?>">

@@ -16,7 +16,7 @@ Apply the optional metadata roles inside the configured metadata database after 
 
 ## Configuration reference
 
-Use [`.env.example`](../.env.example) as the starting point. Process environment variables take precedence over matching `.env` entries. For backup directory and display timezone, saved workspace values take precedence over those defaults. Saved source approvals are limited to the current `MANAGED_DATABASES` list. Workspace settings are loaded for authenticated requests and between queued jobs. Restart the web server and worker after changing host configuration.
+Use [`.env.example`](../.env.example) as the starting point. Process environment variables take precedence over matching `.env` entries. For backup directory and display timezone, saved workspace values take precedence over those defaults. Manage database approvals in Configuration after reviewing the connected SQL Server’s discovered user databases. Workspace settings are loaded for authenticated requests and between queued jobs. Restart the web server and worker after changing host configuration.
 
 | Setting | Value and purpose |
 | --- | --- |
@@ -26,12 +26,14 @@ Use [`.env.example`](../.env.example) as the starting point. Process environment
 | `WORKER_DB_USERNAME`, `WORKER_DB_PASSWORD` | Optional SQL Authentication override for the worker's SQL engine connection. Metadata still uses the main identity. |
 | `DB_ENCRYPT` | `yes` or `no`. Defaults to `yes`. |
 | `DB_TRUST_SERVER_CERTIFICATE` | `yes` or `no`. The default is `no`. The local sample uses `yes` for a self-signed development certificate. |
-| `MANAGED_DATABASES` | Comma-separated source scope. Names are matched exactly. The sample uses `DataResQ_Demo`. |
+| `MANAGED_DATABASES` | Optional comma-separated initial approvals and compatibility for existing installations. The sample starts with `DataResQ_Demo`. Future approvals can be managed in Configuration. |
 | `BACKUP_DIRECTORY` | Drive-qualified folder on the SQL Server host. The sample uses `C:\DataResQ\Backups`. Create it and give the SQL Server service account appropriate access before queuing a backup. |
 | `APP_TIMEZONE` | Display timezone and request-date filter timezone. Defaults to `Asia/Kolkata`. |
 | `APP_ENV` | Defaults to `local`. The value `production` sets the Secure session cookie flag and requires an HTTPS URL for the browser session. |
 | `SESSION_TIMEOUT_MINUTES` | Time between session requests before expiry, from 1 to 480. Defaults to 30. |
 | `BACKUP_QUERY_TIMEOUT_SECONDS` | SQL statement timeout for backup, verification, restore, and restore checks, from 30 to 86,400 seconds. Defaults to 3,600. |
+
+Use **Refresh database list** after creating a new SQL Server database. Check it and save to approve it. Previously approved sources that are no longer visible stay in the list so you can revoke their approval or keep using their verified backup files for restore.
 
 To change the backup directory during operation, prepare the new folder and its Windows permissions before saving the setting. New requests get the new path. A queued backup with an outdated path fails validation, and previous verified backups continue to use their recorded paths. The restored database files go to SQL Server’s default data and log directories.
 

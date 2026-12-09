@@ -12,9 +12,10 @@ The local Windows run on 9 December 2026 used PHP 8.4.28, PDO_SQLSRV 5.14.0, ODB
 | Restore and data comparison | The copy was online with new physical file paths. All three customer rows matched the source. An independent `DBCC CHECKDB` returned no errors. |
 | Restore rejection | The source database name, a duplicate target, and a missing backup file were rejected. Missing media failed before creating a database. |
 | Reports | History and CSV included the matching restore. An invalid date was rejected. Edge rendered the filtered print view as a PDF. |
-| Configuration | A timezone change persisted and appeared in the audit. Out-of-scope sources and stale saves were rejected. Saving the same settings kept the audit count unchanged. Removing approval stopped a queued backup before SQL execution. |
+| Configuration | A timezone change persisted and appeared in the audit. In the initial test, protected sources and stale saves were rejected. Saving the same settings kept the audit count unchanged. Removing approval stopped a queued backup before SQL execution. |
 | File access | A missing directory and an ACL that denied SQL Server write access left the backup unresolved. The ACL case produced no file or verified backup record. |
 | Worker interruption | Exiting immediately after claiming a job left it running. A second worker skipped it, and the source became available again after the checked CLI close. |
+| Live database discovery | While DataResQ was running, a new SQL Server database appeared unchecked after refresh. Approving it enabled a verified backup. Revoking approval blocked a queued job. Approved read-only databases stayed visible in Configuration. |
 
 Local evidence generated during the run is under `storage/evidence/`. It contains dashboard, restore history, filtered report, and configuration screenshots and a PDF of the filtered report. The storage folder is ignored by Git.
 
@@ -26,7 +27,8 @@ The [use-case guide](USE_CASES.md) lists the expected outcome and failure paths 
 2. Queue a sample backup while the worker is stopped. Start the worker and confirm **Succeeded** in **History** after verification. Independently verify the recorded backup with `RESTORE VERIFYONLY FROM DISK = N'<recorded path>' WITH CHECKSUM;`.
 3. Open **Restore**, choose that backup, and restore into `DataResQ_Demo_Recovery`. In **History**, confirm success and expand the operation to review its file mapping. Run the validation below.
 4. Filter **Reports** by today's local request date, **Restore**, and **Succeeded**. Compare the count and target to History. Open **Download CSV** and **Print view**, and verify that both contain the matching restore.
-5. Change the display timezone in **Configuration**. Reload the page and confirm that the audit identifies the administrator, old value, new value, and time. Restore the original timezone for the rest of the demo.
+5. To test discovery, create a disposable user database on the same instance, then refresh **Configuration**. Confirm it appears unchecked. Approve it, verify that it appears in **Create backup**, then revoke approval and verify that it disappears from the backup form.
+6. Change the display timezone in **Configuration**. Reload the page and confirm that the audit identifies the administrator, old value, new value, and time. Restore the original timezone for the rest of the demo.
 
 ### Demo data validation
 

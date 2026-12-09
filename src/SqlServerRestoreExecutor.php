@@ -16,7 +16,7 @@ final class SqlServerRestoreExecutor implements RestoreExecutor
     {
         $source = $operation['database_name'];
         $target = $operation['restore_target'];
-        if (!DatabaseCatalog::permitted($source, $this->config->managedDatabases(), $this->config->get('DB_DATABASE'))) {
+        if (!DatabaseCatalog::permitted($source, $this->config->approvedDatabases(), $this->config->get('DB_DATABASE'))) {
             throw new DomainException('The source database is no longer approved for restores.');
         }
         (new DatabaseCatalog($this->pdo, $this->config))->requireNewRestoreTarget($target, $source);

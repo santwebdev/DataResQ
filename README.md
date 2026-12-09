@@ -60,7 +60,7 @@ notepad .env
 ```
 
 - Set `DB_SERVER` to the server name you connected to in SSMS. Leave `DB_USERNAME` and `DB_PASSWORD` blank to use your Windows login.
-- Keep `DB_DATABASE=DataResQ_Metadata` for the app’s accounts and job history and `MANAGED_DATABASES=DataResQ_Demo` for the sample backup target.
+- Keep `DB_DATABASE=DataResQ_Metadata` for the app’s accounts and job history. The sample configuration starts with `DataResQ_Demo` approved.
 - Keep `DB_ENCRYPT=yes`. The example uses `DB_TRUST_SERVER_CERTIFICATE=yes` for a local self-signed certificate. For a shared or deployed SQL Server, use a trusted certificate and set this to `no`.
 - Use separate local `.env` files for each team member. Commit changes to [`.env.example`](.env.example) when you need to share new defaults. Git ignores `.env`, local logs, and backup files.
 
@@ -120,7 +120,7 @@ php scripts/console.php worker
 Keep both terminals open. The development server serves only `public/` and listens on the local machine. Press Ctrl+C in each terminal when you finish. The matching PowerShell launchers are [`scripts/start-web.ps1`](scripts/start-web.ps1) and [`scripts/start-worker.ps1`](scripts/start-worker.ps1).
 
 1. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with the app account you created.
-2. Open **Databases** and confirm that `DataResQ_Demo` is online.
+2. Open **Configuration** and confirm that `DataResQ_Demo` is checked. Then open **Databases** to confirm it is online.
 3. Open **Create backup**, select `DataResQ_Demo`, and queue a backup.
 4. Open **History** and select **Refresh history** until the job shows **Succeeded**. Expand the job details and confirm that the listed `.bak` file exists in `C:\DataResQ\Backups`. A successful job means the worker completed the backup and SQL Server verified it with `RESTORE VERIFYONLY`.
 
@@ -133,7 +133,7 @@ Keep both terminals open. The development server serves only `public/` and liste
 
 ## Configuration notes
 
-- Set `MANAGED_DATABASES` to a comma-separated list of database names in the server configuration. Use **Configuration** to approve sources within that list, set the backup directory, and change the display timezone. The page records changes with the administrator and timestamp.
+- Open **Configuration → Approved source databases** to see user databases discovered on the connected SQL Server. To enable a newly created database, refresh the list, select it, and save. Configuration also lets you set the backup directory and display timezone. Each change records the administrator and timestamp.
 - Full backups require an online, writable, approved source. Restore uses the verified backup file of an approved source even if that source is offline or missing. SQL Server’s default data and log directories receive the restored files, and the worker generates a separate path for each logical file.
 - The backup directory applies to new backup requests. To read an older backup after changing the directory, keep its recorded file where SQL Server can read it.
 - To use SQL Authentication, set `DB_USERNAME` and `DB_PASSWORD` to a dedicated SQL login. The optional `WORKER_DB_USERNAME` and `WORKER_DB_PASSWORD` override only the worker’s target-database connection. Metadata operations continue to use the main database credentials.
@@ -183,7 +183,7 @@ docs/               Architecture, use cases, operations, testing, and progress
 | PHP not recognized or wrong version | Run `Get-Command php` to see which executable PowerShell found. Add the correct PHP folder to Path and reopen PowerShell. |
 | pdo_sqlsrv missing | Check `php --ini`, matching DLL version/architecture/NTS, ODBC, and VC++ runtime. |
 | Sign-in unavailable | Confirm the SQL Server instance and identity with `check`. Run `install` if the schema needs setup or an upgrade, and use `create-admin` if you need a new account. |
-| Empty database list | Run the sample SQL script on the configured instance. Check the server allowlist, workspace approvals, database state, and visibility for your SQL login. |
+| Empty database list | Run the sample SQL script on the configured instance. In **Configuration**, check database discovery and approvals. Check the source’s state and visibility for your SQL login. |
 | Restore fails before execution | Check the chosen target name, access to the recorded backup file, the SQL Server default data and log folders, and the worker identity’s restore permissions. |
 | Certificate error | Configure a trusted certificate. For a local development instance with a self-signed certificate, use the supplied local trust setting. |
 | Job remains queued | Start the worker and check its terminal for errors. |

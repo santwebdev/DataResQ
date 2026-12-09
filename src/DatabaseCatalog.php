@@ -10,20 +10,32 @@ final class DatabaseCatalog
 {
     public function __construct(private PDO $pdo, private Config $config) {}
 
-    public function all(): array
+    public function discover(): array
     {
-        $statement = $this->pdo->query('SELECT name, state_desc, recovery_model_desc, is_read_only FROM sys.databases WHERE database_id > 4 ORDER BY name');
+        $metadata = $this->config->get('DB_DATABASE');
+        $statement = $this->pdo->prepare('SELECT name, state_desc, recovery_model_desc, is_read_only FROM sys.databases
+            WHERE database_id > 4 AND database_id <> ISNULL(DB_ID(?), 0) ORDER BY name');
+        $statement->execute([$metadata]);
         $rows = $statement->fetchAll();
         $statement->closeCursor();
-        return array_values(array_filter($rows, fn (array $row): bool =>
-            self::permitted($row['name'], $this->config->managedDatabases(), $this->config->get('DB_DATABASE'))));
+        return array_values(array_filter($rows, static fn (array $row): bool => self::isUserDatabase($row['name'], $metadata)));
     }
 
-    public static function permitted(string $name, array $allowlist, string $metadata): bool
+    public function all(): array
     {
-        $lower = strtolower($name);
-        return $name !== '' && !in_array($lower, ['master', 'model', 'msdb', 'tempdb', strtolower($metadata)], true)
-            && in_array($name, $allowlist, true);
+        $approved = $this->config->approvedDatabases();
+        return array_values(array_filter($this->discover(), static fn (array $row): bool => in_array($row['name'], $approved, true)));
+    }
+
+    public static function isUserDatabase(string $name, string $metadata): bool
+    {
+        return $name !== '' && !in_array(strtolower($name),
+            ['master', 'model', 'msdb', 'tempdb', 'mssqlsystemresource', strtolower($metadata)], true);
+    }
+
+    public static function permitted(string $name, array $approved, string $metadata): bool
+    {
+        return self::isUserDatabase($name, $metadata) && in_array($name, $approved, true);
     }
 
     public function requireNewRestoreTarget(string $name, string $source): void
@@ -31,8 +43,7 @@ final class DatabaseCatalog
         if (!preg_match('/^[A-Za-z][A-Za-z0-9_]{0,127}$/D', $name)) {
             throw new DomainException('Start the new database name with a letter and use only letters, digits, and underscores (up to 128 characters).');
         }
-        if (in_array(strtolower($name), ['master', 'model', 'msdb', 'tempdb', 'mssqlsystemresource',
-            strtolower($source), strtolower($this->config->get('DB_DATABASE'))], true)) {
+        if (!self::isUserDatabase($name, $this->config->get('DB_DATABASE')) || strcasecmp($name, $source) === 0) {
             throw new DomainException('Choose a new database name.');
         }
         $statement = $this->pdo->prepare('SELECT DB_ID(?)');

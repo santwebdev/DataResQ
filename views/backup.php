@@ -7,7 +7,7 @@ $selected = isset($_GET['database']) && is_string($_GET['database']) ? $_GET['da
     <form method="post" action="<?= e(url('backup')) ?>" class="stack" data-backup-form>
         <input type="hidden" name="csrf" value="<?= e(\DataResQ\Security::csrfToken()) ?>"><input type="hidden" name="action" value="backup"><input type="hidden" name="request_key" value="<?= e($requestKey) ?>">
         <label for="database">Source database</label><select id="database" name="database" required <?= $eligible === [] ? 'disabled' : '' ?>><option value="">Choose a database</option><?php foreach ($eligible as $database): ?><option value="<?= e($database['name']) ?>" <?= $selected === $database['name'] ? 'selected' : '' ?>><?= e($database['name']) ?></option><?php endforeach ?></select>
-        <?php if ($eligible === []): ?><p class="field-note">No online, writable databases are available. Check Databases and Configuration.</p><?php endif ?>
+        <?php if ($eligible === []): ?><p class="field-note">An online, writable database is required. Open <a class="text-link" href="<?= e(url('settings')) ?>">Configuration</a> to approve a source.</p><?php endif ?>
         <label for="destination">Backup folder</label><input id="destination" value="<?= e($config->get('BACKUP_DIRECTORY')) ?>" readonly><p class="field-note">SQL Server writes the file here. Each operation receives its own unique .bak filename.</p>
         <div class="backup-options"><span>Backup type <strong>Full database</strong></span><span>Mode <strong>Copy only</strong></span><span>Validation <strong>Checksum + VERIFYONLY</strong></span></div>
         <div class="alert info">Keep the worker terminal running. The request stays queued until a worker picks it up.</div>

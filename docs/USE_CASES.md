@@ -45,7 +45,7 @@ flowchart LR
 
 **Preconditions** — PHP with PDO_SQLSRV can connect to the intended SQL Server, and the setup identity can create or upgrade the metadata database.
 
-1. Configure the server, metadata database, managed database scope, and backup directory.
+1. Configure the server, metadata database, and backup directory.
 2. Run `check` and `install`.
 3. Run `create-admin` for each new administrator and start the web server and worker.
 
@@ -67,9 +67,9 @@ flowchart LR
 
 **Actor** — Application administrator.
 
-**Preconditions** — The administrator is signed in. The database is visible to the SQL identity and falls within the configured source scope.
+**Preconditions** — The administrator is signed in. The database is visible to the configured SQL identity.
 
-1. Open **Configuration** to confirm the source is approved.
+1. Open **Configuration** to review discovered databases and confirm the source is approved.
 2. Open **Databases** to review its state, recovery model, and access mode.
 3. For a full backup, confirm the database is online and writable before opening **Create backup**.
 
@@ -133,7 +133,7 @@ flowchart LR
 **Preconditions** — The administrator is signed in. A new backup directory must be a drive-qualified Windows path that the SQL Server service can use.
 
 1. Open **Configuration**.
-2. Select the approved source databases from the configured scope and update the backup directory or display timezone.
+2. Select the SQL Server databases you want to approve. Use **Refresh database list** to discover a database added since the page opened. Update the backup directory or display timezone as needed.
 3. Save. Review **Configuration changes** for the administrator, time, and before and after values.
 
 **Outcome** — The settings and audit entry are committed together. A stale form requires a refresh before saving again. An unchanged save leaves the audit count intact. Older verified backups keep their original file paths. [Configuration reference](OPERATIONS.md#configuration-reference)

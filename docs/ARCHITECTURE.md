@@ -62,7 +62,7 @@ A verified backup belongs to its original backup operation. A restore operation 
 
 ## Settings and reports
 
-- The server environment and `.env` supply SQL connection settings and the maximum source scope. Verified backup records retain their original paths. Workspace settings control current approvals, the folder for new backups, and the display timezone.
+- The server environment and `.env` supply SQL connection settings and optional initial approvals. Configuration reads the live SQL Server catalog for approval candidates. The app saves administrator approvals in the metadata database and uses them alongside SQL Server permissions. Verified backups retain their original paths.
 - Settings saves use a locked revision check and write the audit entry in the same transaction. The worker reloads saved settings between jobs.
 - History and Reports share the same operation type, status, and request date filters. An inclusive date range in the configured timezone becomes a half-open UTC range for the SQL query. Reports expose the matching totals and allow CSV export or printing of all matching operations.
 
