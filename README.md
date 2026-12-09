@@ -1,97 +1,79 @@
-# DataResQ — SQL Server Backup & Restore Management
+# DataResQ
 
-A local Windows web application using HTML, CSS, JavaScript, PHP, and Microsoft SQL Server. No paid hosting, API, framework, or application subscription is required. Use an existing Windows computer and local storage. SQL Server Developer is for development/testing; use an appropriately licensed edition for actual business operations.
+DataResQ is a local Windows app for creating and verifying SQL Server backups. The app lists approved databases, queues full copy-only backups, and records results in History. Restore and Reports are planned. See [implementation progress](docs/PROGRESS.md) for the feature roadmap.
 
-## Branch and current milestone
+## Local setup for a new team member
 
-Suggested branch: `feature/dataresq-mvp`.
+Use an x64 Windows machine and a local SQL Server instance for development. The steps below use a sample database called `DataResQ_Demo` and save backups to `C:\DataResQ\Backups`. DataResQ runs directly in PHP with the extensions below.
 
-The supplied workspace had no Git repository. These files have not been committed or pushed. After connecting this folder to your GitHub repository, use the branch you created there. If creating it locally instead:
+### 1. Open the cloned project
 
-```powershell
-git switch -c feature/dataresq-mvp
-```
+Clone the team repository using its GitHub **Code** menu, or open your existing clone. Open PowerShell in the folder containing `README.md`, `public`, and `scripts`. Use that folder for all project commands below, including when you open a second terminal.
 
-This command requires an existing local Git checkout. If the remote branch already exists, fetch it and switch to it instead of creating another branch.
+### 2. Install and connect to SQL Server
 
-This is the first of two implementation milestones, approximately 50% of the agreed demo scope **by feature grouping, not a claim that Windows integration is verified**.
+1. Install SQL Server Developer with **Database Engine Services**. During setup, add your Windows account as a SQL Server administrator. Use this edition for local development and testing. [SQL Server downloads](https://www.microsoft.com/en-us/sql-server/sql-server-downloads)
+2. Install SQL Server Management Studio (SSMS). Connect with **Windows Authentication** using `localhost` for a default instance, or `localhost\INSTANCE_NAME` for a named instance. For example, an instance named SQLEXPRESS uses `localhost\SQLEXPRESS`. Record the server name that connects successfully. [Install SSMS](https://learn.microsoft.com/en-us/ssms/install/install)
+3. If SSMS reports an untrusted certificate on your local development instance, enable **Trust server certificate** in its connection options. Use a trusted certificate for a shared or deployed instance.
 
-Implemented:
+### 3. Install PHP and its SQL Server driver
 
-- Dependency-free PHP application with responsive sidebar/dashboard and no external assets.
-- Administrator creation, password hashing, idle expiry, CSRF protection, session renewal, and per-account lockout after five failed logins.
-- SQL Server connection checks and discovery restricted to an explicit database allowlist.
-- Full, copy-only backup requests, unique server-side filenames, durable operation queue, and background CLI worker.
-- Checksummed backup followed by `RESTORE VERIFYONLY`; success recorded only after both complete.
-- Duplicate request protection, one unresolved operation per database, status history/filter, operation details, and worker heartbeat.
-- Read-only configuration view, metadata schema, sample database script, Windows launchers, and automated application/HTTP tests.
-
-Second milestone:
-
-- Restore to a new database with logical-file mapping, target validation, and recovery checks.
-- Date-range reports, CSV export, printable summaries, and dashboard reporting.
-- Editable approved configuration with validation/audit records.
-- Windows/SQL Server integration testing, real restore tests, and dissertation evidence.
-
-Restore and Reports pages are labeled planned. They do not execute simulated operations. Scheduling, notifications, multiple SQL instances, and advanced roles are outside the initial ₹7,000 demo scope.
-
-## 1. Install the free Windows prerequisites
-
-Use Windows 11 on an Intel/AMD x64 computer. The following instructions assume Windows SQL Server is running locally; native SQL Server installation on ARM is outside this setup guide.
-
-1. Install [SQL Server Developer](https://www.microsoft.com/en-us/sql-server/sql-server-downloads), selecting Database Engine Services. Add your setup Windows identity as a SQL administrator and record the instance name, such as `localhost` or `localhost\SQLEXPRESS`.
-2. Install [SSMS](https://learn.microsoft.com/en-us/ssms/install/install) and confirm a connection using Windows Authentication.
-3. Install a maintained PHP **8.4 x64 NTS** build from [PHP for Windows](https://www.php.net/downloads.php?os=windows). Extract it to `C:\php`, add it to PATH, and copy `php.ini-development` to `php.ini`.
-4. Install the Visual C++ Redistributable required by that PHP build and [Microsoft ODBC Driver 18](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server).
-5. Install the compatible Microsoft `pdo_sqlsrv` extension following the [Windows driver instructions](https://learn.microsoft.com/en-us/sql/connect/php/windows-install). The extension must match PHP's minor version, x64 architecture, and NTS mode. With a manually downloaded PHP 8.4 NTS x64 driver, configure:
+1. Install the x64 Visual C++ Redistributable and the x64 Microsoft ODBC Driver 18 for SQL Server. [Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) · [ODBC Driver 18](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server)
+2. Download the PHP **8.4 x64 Non Thread Safe** ZIP and extract it so that `php.exe` is at `C:\php\php.exe`. Add `C:\php` to your Windows user **Path** using **Edit environment variables for your account**, then open a new PowerShell window. [PHP for Windows](https://windows.php.net/download/)
+3. Download Microsoft’s matching PDO_SQLSRV package for PHP 8.4, x64, NTS. Extract the ZIP and copy `php_pdo_sqlsrv-v5.14.0-8.4-nts-vs17-x86_64.dll` to `C:\php\ext`. [PHP 8.4 x64 NTS driver ZIP](https://github.com/microsoft/msphpsql_pdo_sqlsrv/releases/download/v5.14.0/php_pdo_sqlsrv-v5.14.0-8.4-nts-vs17-x86_64.zip)
+4. If `C:\php\php.ini` is missing, create it by copying `C:\php\php.ini-development` to `C:\php\php.ini`. Open `php.ini` and add these settings. If `extension_dir` is already set, update it in place. Use the actual PHP path and driver filename if you installed a different compatible build.
 
 ```ini
 extension_dir = "C:\php\ext"
-extension=php_pdo_sqlsrv_84_nts_x64.dll
+extension=php_pdo_sqlsrv-v5.14.0-8.4-nts-vs17-x86_64.dll
 ```
 
-Use the actual matching DLL filename from the package. PHP 8.5/8.6 can also be used with compatible drivers; do not mix DLL versions. Open a new PowerShell window after changing PATH.
+Verify that PHP loads the configuration and the driver before continuing.
 
 ```powershell
 php -v
 php --ini
-php -m | findstr /I "PDO pdo_sqlsrv"
+php --ri pdo_sqlsrv
 ```
 
-Composer, Node.js, Docker, XAMPP, React, and a cloud account are not needed to run this app. `composer.json` records requirements and an optional test command; there are no third-party PHP packages to install.
+Expect PHP 8.4 x64 NTS, a loaded `php.ini`, and `pdo_sqlsrv support => enabled`.
 
-## 2. Configure this project
+### 4. Configure the app and backup folder
 
-Place this project at, for example, `C:\Projects\DataResQ`:
+From the project folder, create your local config if you have not already done so.
 
 ```powershell
-Set-Location C:\Projects\DataResQ
-Copy-Item .env.example .env
-New-Item -ItemType Directory -Force C:\DataResQ\Backups
+if (-not (Test-Path -LiteralPath .env)) {
+    Copy-Item -LiteralPath .env.example -Destination .env
+}
+notepad .env
 ```
 
-Edit `.env`:
+- Set `DB_SERVER` to the server name you connected to in SSMS. Leave `DB_USERNAME` and `DB_PASSWORD` blank to use your Windows login.
+- Keep `DB_DATABASE=DataResQ_Metadata` for the app’s accounts and job history and `MANAGED_DATABASES=DataResQ_Demo` for the sample backup target.
+- Keep `DB_ENCRYPT=yes`. The example uses `DB_TRUST_SERVER_CERTIFICATE=yes` for a local self-signed certificate. For a shared or deployed SQL Server, use a trusted certificate and set this to `no`.
+- Use separate local `.env` files for each team member. Commit changes to [`.env.example`](.env.example) when you need to share new defaults. Git ignores `.env`, local logs, and backup files.
 
-```dotenv
-DB_SERVER=localhost
-DB_DATABASE=DataResQ_Metadata
-DB_USERNAME=
-DB_PASSWORD=
-MANAGED_DATABASES=DataResQ_Demo
-BACKUP_DIRECTORY=C:\DataResQ\Backups
+Create the backup folder and find the SQL Server service account.
+
+```powershell
+New-Item -Path 'C:\DataResQ\Backups' -ItemType Directory -Force
+Get-CimInstance Win32_Service |
+    Where-Object { $_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*' } |
+    Select-Object Name, StartName, State
 ```
 
-Blank database username/password uses the Windows identity running PHP. For SQL Authentication configure an existing dedicated login; SQL Server must be configured to accept it. The separate WORKER_DB credentials are optional and apply to the target-database connection; metadata operations still use the main DB identity. An account named `sa` is not required.
+SQL Server writes the `.bak` file. Grant **Modify** on the folder to the `StartName` for your instance in the folder’s **Properties → Security** tab. For a default instance running as `NT SERVICE\MSSQLSERVER`, you can use this command. Substitute the service account shown above for a named instance. If Windows denies the folder creation or permission change, run that step in an administrator PowerShell window.
 
-The parser preserves backslashes, equals signs, `#`, and `$` literally. Values may optionally be enclosed in matching quotes; interpolation is not supported. OS environment variables override `.env`. Never commit `.env`.
+```powershell
+icacls 'C:\DataResQ\Backups' /grant 'NT SERVICE\MSSQLSERVER:(OI)(CI)M'
+```
 
-Encryption is requested by default. `DB_TRUST_SERVER_CERTIFICATE=yes` is supplied only to accommodate a local self-signed development certificate. Use a trusted SQL Server certificate and set this to `no` when deploying beyond that local setup.
+If you choose a different folder, set `BACKUP_DIRECTORY` to its full local Windows path in `.env` and apply these permissions there.
 
-Open SQL Server Configuration Manager, identify the SQL Server service account, and grant that identity read/write access to `C:\DataResQ\Backups` in Windows folder security. This is often `NT SERVICE\MSSQLSERVER` for the default instance, but check the actual service. SQL Server writes the backup; PHP does not copy the database or create this directory. Only drive-qualified local Windows folders are supported in milestone 1.
+### 5. Initialize the databases and create your app account
 
-## 3. Install the metadata schema and create an administrator
-
-Run these commands from the project folder using your setup identity:
+Run each command from the project folder and check its output before moving on.
 
 ```powershell
 php scripts/console.php check
@@ -99,46 +81,43 @@ php scripts/console.php install
 php scripts/console.php create-admin
 ```
 
-`install` creates the configured metadata database if needed and creates absent tables. Existing tables/data are preserved; it is an initial installer rather than a future schema migration system. The setup identity needs permission to create the database/tables. Metadata must be a dedicated user database, never master/model/msdb/tempdb.
+`check` should print the SQL Server version and confirm the connection. `install` creates the dedicated metadata database and its tables as needed, preserving existing data. `create-admin` prompts for your name, email, password, and confirmation. Choose a password of 12–72 bytes and enter it directly in PowerShell. Use the email and password from this step to sign in to the app.
 
-The admin command prompts for name, email, password, and confirmation. Passwords must contain 12–72 bytes. Interactive passwords are hidden using PowerShell secure input on Windows. There is no default admin account/password and no public registration or web installer.
+In SSMS, open [`database/demo.sql`](database/demo.sql), connect to the same instance, and execute the entire script. It creates `DataResQ_Demo` with three sample customers. Skip this script if that sample database already exists. If `sqlcmd` is already installed, run the equivalent command below. Replace `localhost` with your server name if you use a named instance.
 
-For a first-run local dissertation demo you can test using your setup SQL identity, but it has elevated permissions. Before sharing the installation, use dedicated runtime identities with permissions limited to metadata operations, database discovery, backup of approved databases, and backup verification. See `database/runtime-roles.sql` for metadata role grants. Target backup permissions generally use `db_backupoperator`; `RESTORE VERIFYONLY` additionally requires the documented backup-information/CREATE DATABASE permission. Validate permissions on the actual SQL Server version. Do not resolve a permission error by putting a shared `sa` password in this app.
+```powershell
+sqlcmd -S localhost -E -C -b -i database/demo.sql
+```
 
-## 4. Create the sample database
+For a shared installation, see [runtime role grants](database/runtime-roles.sql) for the metadata account. Confirm that the worker identity can back up approved databases and run `RESTORE VERIFYONLY` before switching to dedicated runtime identities. See [the architecture notes](docs/ARCHITECTURE.md) for details on the web and worker connections.
 
-In SSMS, run `database/demo.sql` as a whole script using your setup identity. It creates `DataResQ_Demo` and three customer records. It stops if that database already exists. The metadata database is excluded from backup selections even if accidentally added to the allowlist.
+### 6. Start DataResQ and verify a sample backup
 
-Database names in MANAGED_DATABASES must match discovery results exactly. An empty allowlist permits no databases. System, offline, and read-only databases cannot be submitted for backup in this milestone.
-
-## 5. Start the web application and worker
-
-Use **two PowerShell terminals** in the project folder.
-
-Terminal 1:
+Open two PowerShell terminals in the project folder. In the first terminal, start the web server.
 
 ```powershell
 php -S 127.0.0.1:8000 -t public
 ```
 
-Terminal 2:
+In the second terminal, start the worker.
 
 ```powershell
 php scripts/console.php worker
 ```
 
-Then open **http://127.0.0.1:8000** and sign in using your created account. Optional wrappers are `scripts/start-web.ps1` and `scripts/start-worker.ps1`, if your Windows script execution policy permits running local scripts. You can always use the PHP commands directly without changing that policy.
+Keep both terminals open. The development server serves only `public/` and listens on the local machine. Press Ctrl+C in each terminal when you finish. The matching PowerShell launchers are [`scripts/start-web.ps1`](scripts/start-web.ps1) and [`scripts/start-worker.ps1`](scripts/start-worker.ps1).
 
-Always serve **public/**, never the repository root. The PHP development server is for local development/demonstration. Keep it bound to 127.0.0.1. Once prerequisites are downloaded, the app uses local assets and needs no internet connection to operate.
+1. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with the app account you created.
+2. Open **Databases** and confirm that `DataResQ_Demo` is online.
+3. Open **Create backup**, select `DataResQ_Demo`, and queue a backup.
+4. Open **History** and select **Refresh history** until the job shows **Succeeded**. Expand the job details and confirm that the listed `.bak` file exists in `C:\DataResQ\Backups`. A successful job means the worker completed the backup and SQL Server verified it with `RESTORE VERIFYONLY`.
 
-In the browser:
+## Configuration notes
 
-1. Open Databases and confirm `DataResQ_Demo` appears online.
-2. Open Create backup, select it, and queue a backup.
-3. Open History and refresh to see queued → running → succeeded.
-4. Expand operation details and locate the uniquely named `.bak` file on the SQL Server host.
-
-The worker can process one job and exit with `php scripts/console.php worker --once`. The dashboard refreshes counters every 10 seconds; history rows refresh when you select Refresh history. Heartbeats update between operations, so a long backup can make the last heartbeat appear stale.
+- The `MANAGED_DATABASES` value is a comma-separated allowlist. Names must match SQL Server discovery results. The app excludes system databases, the metadata database, and databases that are offline or read-only.
+- To use SQL Authentication, set `DB_USERNAME` and `DB_PASSWORD` to a dedicated SQL login. The optional `WORKER_DB_USERNAME` and `WORKER_DB_PASSWORD` override only the worker’s target-database connection. Metadata operations continue to use the main database credentials.
+- The `.env` parser preserves backslashes, equals signs, `#`, and `$` literally. Optional matching quotes are removed. Environment variables override file values.
+- Use `php scripts/console.php worker --once` to process at most one job and exit. The dashboard refreshes counters every 10 seconds. Worker heartbeats update between jobs, so a long backup can delay the next heartbeat.
 
 ## Failure and interruption handling
 
@@ -166,7 +145,7 @@ php tests/run.php
 
 These dependency-free checks use in-memory test doubles and temporary files. They never connect to SQL Server or execute a backup. If Python is installed, run `python tests/http_smoke.py` for a temporary localhost-only HTTP/session smoke test. The `--php` argument selects a non-PATH PHP executable.
 
-See `docs/TESTING.md` for required SQL Server acceptance checks and `docs/PROGRESS.md` for the remaining milestone. Validation on a different OS does not prove SQL Server integration.
+See [Windows/SQL Server acceptance checks](docs/TESTING.md) for the full test checklist.
 
 ```text
 public/             Web entry point and local CSS/JavaScript
@@ -183,13 +162,14 @@ docs/               Architecture, test checklist, progress
 
 | Symptom | Check |
 | --- | --- |
-| PHP not recognized | Add PHP's folder to PATH and reopen PowerShell. |
+| PHP not recognized or wrong version | Run `Get-Command php` to see which executable PowerShell found. Add the correct PHP folder to Path and reopen PowerShell. |
 | pdo_sqlsrv missing | Check `php --ini`, matching DLL version/architecture/NTS, ODBC, and VC++ runtime. |
 | Sign-in unavailable | Run `check`, `install`, and `create-admin`; confirm the correct instance and Windows/SQL identity. |
-| Empty database list | Check exact allowlist names, database state, and visibility for the configured SQL login. |
+| Empty database list | Run the sample SQL script on the configured instance. Check the allowlist, database state, and visibility for your SQL login. |
 | Certificate error | Configure a trusted certificate; use the supplied local-only trust setting for a self-signed development instance. |
-| Queued forever | Start/inspect the worker terminal. |
-| Needs review | Inspect SQL Server error logs/activity and backup-folder ACLs; use close-job only after checking. |
+| Job remains queued | Start the worker and check its terminal for errors. |
+| Needs review | Check SQL Server activity, its error log, and whether the service account can write to the backup folder. Follow the interruption steps above before closing the job. |
+| Port 8000 is in use | Stop an existing DataResQ development server, or use another local port such as 8001 in both the launch command and browser URL. |
 | Account locked | Wait 15 minutes after five consecutive failed attempts. |
 
 The private log at `storage/app.log` records a reference, exception class, SQLSTATE, and native SQL error number when available. It deliberately omits raw exception messages, SQL text, and credentials. Use the corresponding SQL Server logs/SSMS permissions check for detailed server diagnostics. Common native errors include 18456 (login), 4060 (database access), 208 (missing table), 229 (permission), and 3201 (backup device access).
