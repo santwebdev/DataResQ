@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use DataResQ\{BackupExecutor, BackupPath, BackupRunner, Config, Database, DatabaseCatalog, Logger, OperationStore, Security};
+use DataResQ\{BackupExecutor, BackupPath, BackupRunner, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, OperationStore, RestoreExecutor, Security, SqlServerRestoreExecutor};
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -216,6 +216,66 @@ test('Lost metadata write after backup/verification still requires review', stat
     check(!$store->completed && $store->failure['status'] === 'needs_review');
 });
 
+test('Restore maps every logical file to a unique new SQL Server destination', static function (): void {
+    $id = uuid();
+    $rows = [
+        ['Type' => 'D', 'LogicalName' => "Customer's data", 'FileId' => 1, 'IsPresent' => 1],
+        ['Type' => 'L', 'LogicalName' => 'Customer log', 'FileId' => 2, 'IsPresent' => 1],
+        ['Type' => 'D', 'LogicalName' => 'Archive', 'FileId' => 3, 'IsPresent' => 1],
+        ['Type' => 'S', 'LogicalName' => 'Stream', 'FileId' => 4, 'IsPresent' => 1],
+    ];
+    $files = SqlServerRestoreExecutor::mapFiles($rows, 'D:\\Data', 'E:\\Logs', $id);
+    check($files[0]['logical'] === "Customer's data");
+    check($files[0]['path'] === "D:\\Data\\dataresq_restore_{$id}_1.mdf");
+    check($files[1]['path'] === "E:\\Logs\\dataresq_restore_{$id}_2.ldf");
+    check($files[2]['path'] === "D:\\Data\\dataresq_restore_{$id}_3.ndf");
+    check($files[3]['path'] === "D:\\Data\\dataresq_restore_{$id}_4");
+    $rows[3]['IsPresent'] = 0;
+    expectException(static fn () => SqlServerRestoreExecutor::mapFiles($rows, 'D:\\Data', 'E:\\Logs', $id));
+});
+
+test('Restore requires a successful consistency check before recording success', static function () use ($temporary): void {
+    $operation = ['id' => uuid(), 'operation_type' => 'restore', 'restore_target' => 'Demo_Copy'];
+    $restore = new class implements RestoreExecutor {
+        public array $events = [];
+        public bool $checkFails = false;
+
+        public function prepare(array $operation): array { $this->events[] = 'prepare'; return [['logical' => 'data']]; }
+        public function restore(array $operation, array $files): void { $this->events[] = 'restore'; }
+        public function check(string $database): void
+        {
+            $this->events[] = 'check';
+            if ($this->checkFails) throw new RuntimeException('DBCC raised an error.');
+        }
+    };
+    $backups = new TestExecutor();
+    $config = new Config([], $temporary);
+    $logger = new Logger($temporary);
+    $store = new MemoryStore($operation);
+    check((new BackupRunner($store, $backups, $config, $logger, $restore))->runOnce());
+    check($restore->events === ['prepare', 'restore', 'check'] && $store->completed);
+    $restore->checkFails = true;
+    $store = new MemoryStore($operation);
+    check((new BackupRunner($store, $backups, $config, $logger, $restore))->runOnce());
+    check(!$store->completed && $store->failure['status'] === 'needs_review');
+    check($backups->events === []);
+});
+
+test('Inclusive local report dates use the correct UTC boundary across DST', static function (): void {
+    $filter = new OperationFilter(['from' => '2026-03-08', 'to' => '2026-03-08', 'type' => 'restore'], 'America/New_York');
+    check($filter->parameters === ['restore', '2026-03-08 05:00:00', '2026-03-09 04:00:00']);
+    expectException(static fn () => new OperationFilter(['from' => '2026-02-30']));
+    expectException(static fn () => new OperationFilter(['from' => "2026-03-08\0"]));
+    expectException(static fn () => new OperationFilter(['from' => '2026-03-02', 'to' => '2026-03-01']));
+    expectException(static fn () => new OperationFilter(['status' => ['failed']]));
+});
+
+test('CSV fields retain text and neutralize spreadsheet formulas', static function (): void {
+    check(OperationReport::csvField('  =A1') === "'  =A1");
+    check(OperationReport::csvField("\tName") === "'\tName");
+    check(OperationReport::csvField('Sales, "West"') === 'Sales, "West"');
+});
+
 test('Idle queue does not execute a backup or invent a successful result', static function () use ($temporary): void {
     $store = new MemoryStore(null);
     $executor = new TestExecutor();
@@ -239,16 +299,24 @@ test('Every page template renders without PHP warnings', static function () use 
     $flash = null;
     $workerOnline = false;
     $requestKey = uuid();
-    $filter = '';
+    $filters = [];
+    $verifiedCount = 1;
+    $pageNumber = 1;
+    $hasNext = $print = false;
+    $backups = [['id' => uuid(), 'database_name' => '<Demo>', 'verified_at' => '2026-12-08 10:00:00']];
+    $scope = ['DataResQ_Demo'];
+    $settingsData = ['revision' => 1, 'approved_databases' => $scope,
+        'backup_directory' => 'C:\\DataResQ\\Backups', 'display_timezone' => 'Asia/Kolkata'];
+    $audit = [];
     $databases = [['name' => '<Demo>', 'state_desc' => 'ONLINE', 'recovery_model_desc' => 'SIMPLE', 'is_read_only' => 0]];
     $summary = array_fill_keys(['queued', 'running', 'succeeded', 'failed', 'needs_review'], 0);
     $operations = [['id' => uuid(), 'database_name' => '<Demo>', 'user_name' => 'Test', 'backup_path' => 'C:\\Backups\\test.bak',
-        'status' => 'queued', 'created_at' => '2026-12-08 10:00:00', 'started_at' => null, 'finished_at' => null,
+        'status' => 'queued', 'operation_type' => 'backup', 'restore_target' => null, 'created_at' => '2026-12-08 10:00:00', 'started_at' => null, 'finished_at' => null,
         'message' => '<unsafe>', 'error_reference' => null]];
     $_SESSION['user'] = ['id' => uuid(), 'name' => 'Test', 'email' => 'test@example.com'];
     set_error_handler(static function (int $severity, string $message): never { throw new RuntimeException($message); });
     try {
-        foreach (['login', 'dashboard', 'databases', 'backup', 'history', 'settings', 'planned', 'not-found'] as $view) {
+        foreach (['login', 'dashboard', 'databases', 'backup', 'history', 'settings', 'restore', 'reports', 'not-found'] as $view) {
             $page = $view;
             $title = ucfirst($view);
             ob_start();

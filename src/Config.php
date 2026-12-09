@@ -7,7 +7,7 @@ use RuntimeException;
 
 final class Config
 {
-    public function __construct(private array $values, public readonly string $root) {}
+    public function __construct(private array $values, public readonly string $root, private array $workspace = []) {}
 
     public static function load(string $root): self
     {
@@ -36,6 +36,9 @@ final class Config
 
     public function get(string $key, string $default = ''): string
     {
+        if (isset($this->workspace[$key])) {
+            return $this->workspace[$key];
+        }
         $environment = getenv($key);
         return $environment !== false ? $environment : ($this->values[$key] ?? $default);
     }
@@ -51,8 +54,18 @@ final class Config
 
     public function managedDatabases(): array
     {
-        return array_values(array_unique(array_filter(array_map('trim', explode(',', $this->get('MANAGED_DATABASES'))),
+        $scope = array_values(array_unique(array_filter(array_map('trim', explode(',', $this->get('MANAGED_DATABASES'))),
             static fn (string $name): bool => $name !== '')));
+        return $this->workspace['approved_databases'] ?? $scope;
+    }
+
+    public function withWorkspace(array $approved, string $directory, string $timezone): self
+    {
+        return new self($this->values, $this->root, [
+            'approved_databases' => array_values(array_intersect($this->managedDatabases(), $approved)),
+            'BACKUP_DIRECTORY' => $directory,
+            'APP_TIMEZONE' => $timezone,
+        ]);
     }
 
     public function configured(): bool

@@ -63,6 +63,12 @@ with tempfile.TemporaryFile() as logs:
         assert status == 403 and 'form expired' in body
         status, _, body = request('/index.php?page=backup', {'action': 'backup', 'csrf': token, 'database': 'master', 'request_key': 'invalid'})
         assert status == 401 and 'Sign in' in body
+        status, _, body = request('/index.php?page=restore', {'action': 'restore', 'csrf': token, 'target': 'demo'})
+        assert status == 401 and 'Sign in' in body
+        status, headers, body = request('/index.php?page=reports&format=csv')
+        assert status == 200 and 'Welcome back' in body and 'text/html' in headers['Content-Type']
+        status, _, body = request('/index.php?page=settings', {'action': 'save-settings', 'csrf': token})
+        assert status == 401 and 'Sign in' in body
         for path in ['/.env', '/src/Config.php', '/database/schema.sql', '/storage/app.log']:
             status, _, body = request(path)
             assert 'DB_PASSWORD=' not in body and 'CREATE TABLE' not in body and '<?php' not in body, path

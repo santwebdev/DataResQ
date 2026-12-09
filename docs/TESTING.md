@@ -1,53 +1,50 @@
-# Verification and Windows acceptance checklist
+# Verification and Windows acceptance
 
-## Checks executed during implementation
+## Verification record
 
-- Local host: macOS ARM64, standalone PHP 8.6.0 used only for testing (not a production app dependency).
-- Automated application checks and template rendering: passed.
-- Local HTTP/session/security smoke checks: passed.
-- PHP source lint and JavaScript syntax check: passed.
-- SQL Server/PDO_SQLSRV, Windows PowerShell launchers/password prompts, and real backup/restore: **not executed on this host**. Complete the checklist below on the target Windows machine.
+The local Windows run on 9 December 2026 used PHP 8.4.28, PDO_SQLSRV 5.14.0, ODBC Driver 18, and SQL Server 2025 Developer Edition. It exercised the application against isolated metadata using the three-row `DataResQ_Demo` sample. The existing local metadata database was also upgraded and retained its administrator, backup operation, and verified backup record.
 
-## Automated application checks
+| Check | Observed result |
+| --- | --- |
+| Automated PHP and HTTP suites | 23 PHP checks passed. The HTTP suite covered route protection, CSRF, cookies, headers, private paths, and static assets. |
+| Metadata migration | A clean install created the six metadata tables and restore constraints. The original schema upgraded successfully, and a repeated install preserved it. |
+| Backup and duplicate submission | The real copy-only backup succeeded after verification. Repeating a request returned the same operation. Two concurrent workers claimed the job exactly once. |
+| Restore and data comparison | The copy was online with new physical file paths. All three customer rows matched the source. An independent `DBCC CHECKDB` returned no errors. |
+| Restore rejection | The source database name, a duplicate target, and a missing backup file were rejected. Missing media failed before creating a database. |
+| Reports | History and CSV included the matching restore. An invalid date was rejected. Edge rendered the filtered print view as a PDF. |
+| Configuration | A timezone change persisted and appeared in the audit. Out-of-scope sources and stale saves were rejected. Saving the same settings kept the audit count unchanged. Removing approval stopped a queued backup before SQL execution. |
+| File access | A missing directory and an ACL that denied SQL Server write access left the backup unresolved. The ACL case produced no file or verified backup record. |
+| Worker interruption | Exiting immediately after claiming a job left it running. A second worker skipped it, and the source became available again after the checked CLI close. |
 
-Run `php tests/run.php`. The tests cover UUIDs/idempotency identifiers, protected database selection, SQL identifier escaping, Windows backup path validation, CSRF, password length/hashing, HTML escaping, literal .env parsing/environment overrides, backup/verify ordering, revoked access, changed destinations, uncertain backup failure, failed verification, metadata write failure, idle queue, credential-free logs, and rendering every page template.
+Local evidence generated during the run is under `storage/evidence/`. It contains dashboard, restore history, filtered report, and configuration screenshots and a PDF of the filtered report. The storage folder is ignored by Git.
 
-Run `python tests/http_smoke.py` if Python is installed. It starts and terminates a local PHP development server automatically and checks login rendering, session cookie flags, no-store/CSP headers, authentication on protected pages/status, rejection of missing CSRF, rejection of unauthenticated backup requests, private source/config isolation, 404 behavior, and static CSS.
+## Repeatable demo
 
-Neither suite performs a SQL Server backup. Backup tests use test doubles to verify application behavior when the SQL layer succeeds/fails. SQL syntax, PDO_SQLSRV behavior, permissions, concurrent database constraints, and actual filesystem output need the following Windows integration checks.
+The [use-case guide](USE_CASES.md) lists the expected outcome and failure paths for each workflow.
 
-## Windows / SQL Server checks — pending
+1. Follow the [README](../README.md) to connect PHP to a dedicated development SQL Server, install the metadata schema, seed the demo, and start the web app and worker.
+2. Queue a sample backup while the worker is stopped. Start the worker and confirm **Succeeded** in **History** after verification. Independently verify the recorded backup with `RESTORE VERIFYONLY FROM DISK = N'<recorded path>' WITH CHECKSUM;`.
+3. Open **Restore**, choose that backup, and restore into `DataResQ_Demo_Recovery`. In **History**, confirm success and expand the operation to review its file mapping. Run the validation below.
+4. Filter **Reports** by today's local request date, **Restore**, and **Succeeded**. Compare the count and target to History. Open **Download CSV** and **Print view**, and verify that both contain the matching restore.
+5. Change the display timezone in **Configuration**. Reload the page and confirm that the audit identifies the administrator, old value, new value, and time. Restore the original timezone for the rest of the demo.
 
-Use only a dedicated sample database and development SQL Server instance. Record the PHP, PDO_SQLSRV, ODBC, SQL Server, and Windows versions.
+### Demo data validation
 
-- [ ] `php scripts/console.php check` connects with the intended identity and encryption settings.
-- [ ] `install` creates a separate metadata database; running it again preserves existing tables/data.
-- [ ] `create-admin` hides interactive password input, rejects mismatched/short passwords, and creates a hash rather than plaintext.
-- [ ] Correct credentials sign in; incorrect credentials fail and the fifth wrong attempt locks that account for 15 minutes.
-- [ ] Sign out and idle expiry prevent further access to every protected page and status endpoint.
-- [ ] Database listing shows only allowed user databases; master/model/msdb/tempdb/metadata remain unavailable even if mistakenly allowlisted.
-- [ ] A forged database name, array input, missing CSRF, or arbitrary path cannot start a backup.
-- [ ] Submit a backup while the worker is stopped; it remains queued and no file/success appears.
-- [ ] Start the worker; the job progresses to running and then succeeded only after a real `.bak` file and verification exist.
-- [ ] In SSMS, independently run `RESTORE VERIFYONLY FROM DISK = N'<actual file path>' WITH CHECKSUM;` on the generated file.
-- [ ] Browser refresh/repeat submission of the same request does not create two jobs.
-- [ ] Two simultaneous requests for the same database produce at most one active/unresolved operation.
-- [ ] Two worker terminals never execute the same claimed operation.
-- [ ] Revoke allowlist permission or change the folder after queuing; the stale job fails before execution.
-- [ ] Remove SQL Server service folder access and run a sample backup; the job never reports success and the result is available for review.
-- [ ] A verification error never creates a row in backup_files or increments the success counter.
-- [ ] Stop a worker during a sufficiently large test backup. The record is not automatically requeued; the database remains blocked until manually inspected and closed.
-- [ ] Run close-job only after stopping all workers and confirming the SQL command is no longer running. Restart the worker and verify subsequent operations work.
-- [ ] Operation timestamps are correctly converted from SQL UTC to the configured display timezone.
-- [ ] Authenticated failures display safe messages; `.env`, SQL source, storage logs, and credentials are inaccessible over HTTP.
-- [ ] Local assets load with no internet connection after installation.
+Run these in SSMS against the same instance. Substitute the destination if you entered another name.
 
-## Second milestone acceptance
+```sql
+SELECT id, name, city FROM DataResQ_Demo.dbo.customers ORDER BY id;
+SELECT id, name, city FROM DataResQ_Demo_Recovery.dbo.customers ORDER BY id;
+DBCC CHECKDB (N'DataResQ_Demo_Recovery') WITH NO_INFOMSGS, ALL_ERRORMSGS;
+```
 
-- [ ] Inspect a recorded backup's logical files and restore into a new database name/path without touching the source database.
-- [ ] Validate restored rows against the sample source, and run consistency checks.
-- [ ] Confirm invalid/duplicate restore targets and unavailable files fail safely.
-- [ ] Verify report/date filters, CSV escaping, and printable output against actual operation records.
-- [ ] Capture screenshots and a short demonstration with setup/recovery instructions for the dissertation.
+The ordered results should contain the same three customers. Review the actual database state and physical paths with the History details or SSMS.
 
-Never treat a checksummed file or VERIFYONLY as equivalent to a tested restore.
+## Checks for a target deployment
+
+- Confirm that the selected SQL and Windows identities can access the approved databases and folders, and that the restore worker can create databases and run its consistency check.
+- Verify the app account creation prompt in an interactive PowerShell terminal, five-attempt login lockout, and idle expiry against the deployment’s session settings.
+- In a dedicated test environment, interrupt a sufficiently long SQL operation after it starts. Check SQL Server activity and any output before manually closing the resulting job. The verification record above covers interruption immediately after the claim.
+- Check that the dashboard, reports, History, and approved configuration work without an internet connection.
+
+Run `php tests/run.php` for the PHP checks and `python tests/http_smoke.py` for the local HTTP smoke test. These suites run without a SQL Server connection.

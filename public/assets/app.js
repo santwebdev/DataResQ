@@ -12,6 +12,8 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted && backupForm) window.location.reload();
 });
 
+document.querySelector('[data-print]')?.addEventListener('click', () => window.print());
+
 if (document.body.dataset.page === 'dashboard') {
   const liveStatus = document.querySelector('#live-status');
   const update = async () => {
@@ -27,9 +29,10 @@ if (document.body.dataset.page === 'dashboard') {
       }
       if (!response.ok) throw new Error('Status is unavailable');
       const data = await response.json();
-      for (const key of ['queued', 'running', 'succeeded']) {
+      for (const key of ['queued', 'running']) {
         document.querySelector(`[data-stat="${key}"]`).textContent = data.summary[key];
       }
+      document.querySelector('[data-stat="verified"]').textContent = data.verified_count;
       document.querySelector('[data-stat="attention"]').textContent = data.summary.failed + data.summary.needs_review;
       document.querySelector('[data-worker-label]').textContent = data.worker_online
         ? 'Recent worker heartbeat' : 'No recent worker heartbeat';

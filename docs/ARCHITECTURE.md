@@ -1,50 +1,84 @@
-# Architecture — milestone 1
+# DataResQ architecture
 
-DataResQ is one server-rendered PHP application and a separate PHP CLI worker. Both connect to the same SQL Server instance. All assets are local; there is no cloud/API dependency.
+The PHP web app and CLI worker connect to the same SQL Server instance. The metadata database stores administrators, operations, verified backup records, settings, and settings history.
 
 ```mermaid
-flowchart TD
-    Browser[Browser on localhost] --> Web[PHP web application]
-    Web --> Metadata[SQL Server metadata database]
-    Web --> Catalog[SQL Server database discovery]
+flowchart LR
+    Browser --> Web[PHP web application]
+    Web --> Metadata[(Metadata database)]
+    Web --> Catalog[SQL Server catalog]
     Worker[PHP CLI worker] --> Metadata
-    Worker --> Target[Approved SQL Server database]
-    Target --> Disk[SQL Server host backup directory]
-    Worker --> Verify[RESTORE VERIFYONLY]
-    Verify --> Metadata
+    Worker --> Engine[SQL Server backup and restore]
+    Engine --> BackupFiles[Backup directory]
+    Engine --> RestoreFiles[SQL Server data and log directories]
 ```
 
-## Request flow
+## Browser entry points
 
-1. PHP starts a strict, HTTP-only, SameSite session and checks authentication/CSRF before allowing a mutation.
-2. An administrator chooses a live, explicitly approved user database. The web backend validates its name/state and generates a UUID-based filename under the configured directory.
-3. A queued operation is inserted with a unique request key. A filtered unique index prevents multiple queued/running/unresolved operations for the same database, including concurrent submissions.
-4. The worker atomically claims a queued operation using a SQL UPDATE with locking hints and OUTPUT. The claim commits before running BACKUP; no SQL transaction is held around the backup command.
-5. The worker revalidates the configured destination and current database allowlist/state. It executes a full copy-only backup with checksums and consumes every result set before continuing.
-6. The worker runs `RESTORE VERIFYONLY ... WITH CHECKSUM`, consumes its result sets, then transactionally inserts the verified backup record and sets the operation succeeded.
-7. If the result becomes uncertain after starting execution, the job becomes needs_review. A crashed worker may leave running. Neither is retried automatically. The CLI can close a manually checked job as failed.
+All pages use `public/index.php`. The views render HTML on the server, and the dashboard polls the authenticated status endpoint for counters and the worker heartbeat.
 
-An operation's finished_at records when the application recorded its outcome, including an uncertain outcome; it is not proof that a disconnected SQL command finished. The page never reports a progress percentage because the current worker has no reliable live SQL progress feed.
+| Page key | Purpose |
+| --- | --- |
+| `login` | Sign in and start an administrator session. |
+| `dashboard` | Show counters, heartbeat, and recent operations. |
+| `databases` | List approved databases visible on the SQL Server instance. |
+| `backup`, `restore` | Validate requests and record queued operations. |
+| `history`, `reports` | Filter recorded operations, with CSV and print views available under Reports. |
+| `settings` | Read and save workspace settings and show audit history. |
+| `status` | Return JSON for the dashboard’s authenticated polling. |
 
-## Metadata
+## Operation lifecycle
+
+1. An authenticated administrator submits a CSRF-protected form. Backup requests select an approved, online, writable source. Restore requests select a verified backup and a new database name.
+2. The request key deduplicates repeat submissions. Filtered unique indexes reserve one active or unresolved job per source and one active or unresolved restore per destination. The worker claims a job with a single SQL update using locking hints and commits the claim before starting work.
+3. For a backup, the worker checks the current approval and configured path, creates a full copy-only backup with checksums, and verifies it with `RESTORE VERIFYONLY`. A transaction saves the verified file record and the successful result.
+4. For a restore, the worker resolves the original verified file, checks its backup header and checksums, reads its logical files, and assigns each file a unique path in SQL Server’s default data or log directory. It verifies the backup with the planned file moves, restores into the new database, and checks that the result is online and passes `DBCC CHECKDB`. History stores the resulting logical-to-physical file mapping. [Microsoft SQL Server restore documentation](https://learn.microsoft.com/en-us/sql/relational-databases/backup-restore/restore-a-database-to-a-new-location-sql-server)
+5. Failures before execution become `failed`. An uncertain result after SQL starts becomes `needs_review`. A worker exit can leave the job `running`. The administrator can close either state through the CLI after inspecting SQL Server. A job’s completion timestamp records when DataResQ saved its outcome.
+
+### Status transitions
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> running: Worker claims
+    running --> succeeded: Verification completes
+    running --> failed: Validation fails or operator closes job
+    running --> needs_review: Result cannot be confirmed
+    needs_review --> failed: Operator closes reviewed job
+```
+
+A verified backup belongs to its original backup operation. A restore operation references that verified backup. The original operation ID and backup record remain available after subsequent restores.
+
+## Metadata tables
 
 | Table | Purpose |
 | --- | --- |
-| users | Administrator identity, password hash, login lockout |
-| operations | Durable queued jobs, immutable source/path, status, actor, timestamps, error reference |
-| backup_files | Only backups whose execution and verification have both completed |
-| worker_status | Most recent heartbeat between operations |
+| `users` | Administrator accounts, password hashes, and login lockout |
+| `operations` | Durable backup and restore queue, results, timestamps, and restore file maps |
+| `backup_files` | Files from successfully completed and verified backups |
+| `worker_status` | Most recent heartbeat |
+| `workspace_settings` | Current approved sources, backup directory, display timezone, and revision |
+| `settings_audit` | Before and after settings, administrator, and change time |
 
-Database discovery comes from `sys.databases`; approved names and settings currently come from .env. Managed database/configuration tables will be added only when editable settings are implemented. This avoids maintaining two competing configuration sources in the first milestone.
+## Settings and reports
 
-## Boundaries and limitations
+- The server environment and `.env` supply SQL connection settings and the maximum source scope. Verified backup records retain their original paths. Workspace settings control current approvals, the folder for new backups, and the display timezone.
+- Settings saves use a locked revision check and write the audit entry in the same transaction. The worker reloads saved settings between jobs.
+- History and Reports share the same operation type, status, and request date filters. An inclusive date range in the configured timezone becomes a half-open UTC range for the SQL query. Reports expose the matching totals and allow CSV export or printing of all matching operations.
 
-- Target database names must be on the exact allowlist; SQL identifiers are additionally bracket-escaped. Values and paths are parameterized.
-- System and metadata databases are excluded. Native Windows folders are used; network shares, uploads, and cloud object storage are not supported yet.
-- Files are written by the SQL Server service identity. Windows folder permissions are independent of the PHP identity's SQL permissions.
-- This is a local administrator tool. No public registration, browser SQL editor, arbitrary path selector, shell-triggered backup command, or paid external service exists.
-- SQL Server permissions still define the real database boundary; a configured allowlist is application validation, not a substitute for restricted SQL identities.
-- With Windows Authentication, PHP's Windows identity is the SQL login. Install/admin commands may require more permissions than the runtime account.
-- Logs omit raw server errors/credentials. SQL Server logs provide operational details keyed by time and database; application logs provide correlation references and error numbers.
-- Backup verification does not prove application recovery. Restore/data validation remains a required second-milestone deliverable.
-- Local session storage and a local worker are intended for one-machine use. There is no distributed authentication, worker supervisor, availability guarantee, or automatic interrupted-job recovery.
+## Code map
+
+| Component | Entry points |
+| --- | --- |
+| Browser routes and rendering | [public/index.php](../public/index.php), `views/`, and `public/assets/` |
+| Authentication and configuration | [Auth.php](../src/Auth.php), [Security.php](../src/Security.php), and [WorkspaceSettings.php](../src/WorkspaceSettings.php) |
+| Queue and worker | [console.php](../scripts/console.php), [BackupRunner.php](../src/BackupRunner.php), and [SqlOperationStore.php](../src/SqlOperationStore.php) |
+| SQL Server backup and restore | [SqlServerBackupExecutor.php](../src/SqlServerBackupExecutor.php) and [SqlServerRestoreExecutor.php](../src/SqlServerRestoreExecutor.php) |
+| History and export | [OperationFilter.php](../src/OperationFilter.php) and [OperationReport.php](../src/OperationReport.php) |
+| Metadata install and upgrade | [schema.sql](../database/schema.sql) and [milestone2.sql](../database/milestone2.sql) |
+
+## Deployment boundaries
+
+- The SQL Server service identity reads and writes backup and restore files. The PHP runtime identity connects to SQL Server and needs the applicable metadata and engine permissions.
+- Use local, drive-qualified Windows folders. SQL Server assigns default data and log directories for each restored database, and DataResQ generates file paths within them.
+- The deployment runs on one machine. Backend logs record exception types, SQLSTATE, native error numbers, and references. Use SQL Server logs for detailed engine diagnostics.

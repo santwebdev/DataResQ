@@ -51,6 +51,11 @@ final class Database
         return '[' . str_replace(']', ']]', $value) . ']';
     }
 
+    public static function literal(string $value): string
+    {
+        return "N'" . str_replace("'", "''", $value) . "'";
+    }
+
     public static function consume(\PDOStatement $statement): void
     {
         // BACKUP may return several informational/result sets. Consume all of them

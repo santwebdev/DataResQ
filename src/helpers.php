@@ -25,6 +25,11 @@ function uuid(): string
     return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
 }
 
+function operationStatus(string $status): string
+{
+    return ucfirst(str_replace('_', ' ', $status));
+}
+
 function timestamp(?string $value, string $timezone): string
 {
     if (!$value) {

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use DataResQ\{Auth, BackupPath, Config, Database, DatabaseCatalog, Logger, Security, SqlOperationStore};
+use DataResQ\{Auth, BackupPath, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, Security, SqlOperationStore, WorkspaceSettings};
 
 ini_set('display_errors', '0');
 header_remove('X-Powered-By');
@@ -22,15 +22,18 @@ $title = $pages[$page] ?? 'Page not found';
 $error = null;
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
-$content = '';
-$databases = [];
-$operations = [];
-$summary = array_fill_keys(['queued', 'running', 'succeeded', 'failed', 'needs_review'], 0);
+$databases = $operations = $backups = $audit = $scope = [];
+$settingsData = null;
+$summary = array_fill_keys(OperationFilter::STATUSES, 0);
+$verifiedCount = 0;
 $workerOnline = false;
-$store = null;
+$filters = [];
+$pageNumber = 1;
+$hasNext = $print = false;
 
 try {
-    if (!in_array($_SERVER['REQUEST_METHOD'], ['GET', 'POST'], true)) {
+    $method = $_SERVER['REQUEST_METHOD'];
+    if (!in_array($method, ['GET', 'POST'], true)) {
         http_response_code(405);
         header('Allow: GET, POST');
         throw new DomainException('This request method is not supported.');
@@ -39,72 +42,161 @@ try {
         http_response_code(404);
         throw new DomainException('This page does not exist.');
     }
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = '';
+    if ($method === 'POST') {
         if (!Security::validCsrf($_POST['csrf'] ?? null)) {
             http_response_code(403);
             throw new DomainException('Your form expired. Refresh this page and try again.');
         }
         $action = Security::postString($_POST, 'action');
-        if ($action === 'login' && $page === 'login' && empty($_SESSION['user'])) {
-            $auth = new Auth((new Database($config))->connect());
+    }
+
+    $database = new Database($config);
+    if (empty($_SESSION['user'])) {
+        if ($action === 'login' && $page === 'login') {
+            $auth = new Auth($database->connect());
             if ($auth->login(Security::postString($_POST, 'email'), Security::postString($_POST, 'password'))) {
                 redirect('dashboard');
             }
             http_response_code(401);
             $error = 'Sign-in failed. Check your details. After five failed attempts, wait 15 minutes.';
-        } elseif ($action === 'logout' && !empty($_SESSION['user'])) {
+        } elseif ($method === 'POST') {
+            http_response_code(401);
+            throw new DomainException('Sign in and use the appropriate form.');
+        } elseif ($page === 'status') {
+            http_response_code(401);
+            throw new DomainException('Session expired. Sign in again.');
+        } elseif ($page !== 'login') {
+            redirect('login');
+        }
+    } else {
+        if ($action === 'logout') {
             Auth::logout();
             redirect('login');
-        } elseif ($action === 'backup' && $page === 'backup' && !empty($_SESSION['user'])) {
-            $database = Security::postString($_POST, 'database');
-            $requestKey = Security::postString($_POST, 'request_key');
-            if (!Security::uuidValid($requestKey)) {
-                throw new DomainException('Invalid backup request. Refresh the form.');
-            }
-            $pdo = (new Database($config))->connect();
-            (new DatabaseCatalog($pdo, $config))->requireBackupTarget($database);
-            $id = uuid();
-            $path = BackupPath::forOperation($config->get('BACKUP_DIRECTORY'), $id);
-            $id = (new SqlOperationStore($pdo))->enqueue($database, $path, $_SESSION['user']['id'], $requestKey, $id);
-            $_SESSION['flash'] = 'Backup queued. Start the worker terminal if it is not already running. Operation: ' . $id;
-            redirect('history');
-        } else {
-            http_response_code(empty($_SESSION['user']) ? 401 : 400);
-            throw new DomainException('This action is not available. Sign in and use the appropriate form.');
         }
-    }
-
-    if (empty($_SESSION['user'])) {
-        if ($page === 'status') {
-            http_response_code(401);
-            header('Content-Type: application/json');
-            echo json_encode(['error' => 'Session expired. Sign in again.']);
-            exit;
-        }
-        if ($page !== 'login' && $error === null) {
-            redirect('login');
-        }
-        $page = 'login';
-        $title = 'Sign in';
-    } else {
-        if ($page === 'login') {
+        if ($page === 'login' && $method === 'GET') {
             redirect('dashboard');
         }
-        $pdo = (new Database($config))->connect();
+
+        $pdo = $database->connect();
         $store = new SqlOperationStore($pdo);
-        $summary = $store->summary();
-        $workerOnline = $store->workerOnline();
-        if ($page === 'status') {
+        $settings = new WorkspaceSettings($pdo, $config);
+        $settingsData = $settings->load();
+        $config = $settings->effective($settingsData);
+        $catalog = new DatabaseCatalog($pdo, $config);
+        $timezone = $config->get('APP_TIMEZONE', 'Asia/Kolkata');
+
+        if ($method === 'POST') {
+            try {
+                $userId = $_SESSION['user']['id'];
+                if ($action === $page && in_array($action, ['backup', 'restore'], true)) {
+                    $requestKey = Security::postString($_POST, 'request_key');
+                    if (!Security::uuidValid($requestKey)) {
+                        throw new DomainException('Invalid operation request. Refresh the form.');
+                    }
+                    $id = $store->byRequestKey($requestKey, $userId, $action);
+                    if ($id === null && $action === 'backup') {
+                        $source = Security::postString($_POST, 'database');
+                        $catalog->requireBackupTarget($source);
+                        $id = uuid();
+                        $path = BackupPath::forOperation($config->get('BACKUP_DIRECTORY'), $id);
+                        $id = $store->enqueue($source, $path, $userId, $requestKey, $id);
+                    } elseif ($id === null) {
+                        $backupId = Security::postString($_POST, 'backup_id');
+                        $target = trim(Security::postString($_POST, 'target'));
+                        $backup = Security::uuidValid($backupId) ? $store->verifiedBackup($backupId) : null;
+                        if ($backup === null || !DatabaseCatalog::permitted($backup['database_name'], $config->managedDatabases(),
+                            $config->get('DB_DATABASE'))) {
+                            throw new DomainException('Choose a verified backup from an approved database.');
+                        }
+                        $catalog->requireNewRestoreTarget($target, $backup['database_name']);
+                        $id = $store->enqueueRestore($backup, $target, $userId, $requestKey, uuid());
+                    }
+                    $_SESSION['flash'] = ucfirst($action) . ' request recorded. Operation ID ' . $id;
+                    redirect('history');
+                }
+                if ($action === 'save-settings' && $page === 'settings') {
+                    // A sentinel distinguishes an empty checklist from an incomplete form.
+                    $approved = $_POST['approved'] ?? [];
+                    if (!is_array($approved) || Security::postString($_POST, 'approval_list') !== 'present') {
+                        throw new DomainException('Invalid approved database selection.');
+                    }
+                    $changed = $settings->save($approved, Security::postString($_POST, 'backup_directory'),
+                        Security::postString($_POST, 'display_timezone'), Security::postString($_POST, 'revision'), $userId);
+                    $_SESSION['flash'] = $changed ? 'Configuration saved.' : 'Configuration is already up to date.';
+                    redirect('settings');
+                }
+                http_response_code(400);
+                throw new DomainException('This action is not available. Use the appropriate form.');
+            } catch (DomainException $exception) {
+                if (http_response_code() < 400) {
+                    http_response_code(422);
+                }
+                $error = $exception->getMessage();
+            }
+        }
+
+        if (in_array($page, ['dashboard', 'databases', 'backup'], true)) {
+            $databases = $catalog->all();
+        }
+        if (in_array($page, ['dashboard', 'status'], true)) {
+            $summary = $store->summary(new OperationFilter());
+            $verifiedCount = $store->verifiedCount();
+        }
+        if (in_array($page, ['dashboard', 'settings', 'status'], true)) {
+            $workerOnline = $store->workerOnline();
+        }
+        if ($page === 'status' && $error === null) {
             header('Content-Type: application/json');
-            echo json_encode(['summary' => $summary, 'worker_online' => $workerOnline]);
+            echo json_encode(['summary' => $summary, 'verified_count' => $verifiedCount, 'worker_online' => $workerOnline]);
             exit;
         }
-        if (in_array($page, ['dashboard', 'databases', 'backup'], true)) {
-            $databases = (new DatabaseCatalog($pdo, $config))->all();
+        if ($page === 'dashboard') {
+            $operations = iterator_to_array($store->matching(new OperationFilter(), 5));
         }
-        if (in_array($page, ['dashboard', 'history'], true)) {
-            $filter = isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : '';
-            $operations = $store->recent($page === 'history' ? $filter : '', $page === 'dashboard' ? 5 : 50);
+        if ($page === 'restore') {
+            $backups = $store->verifiedBackups($config->managedDatabases());
+        }
+        if ($page === 'settings') {
+            $scope = $settings->scope();
+            $audit = $settings->audit();
+        }
+        if (in_array($page, ['history', 'reports'], true) && $error === null) {
+            $filter = new OperationFilter($_GET, $timezone);
+            $filters = $filter->values;
+            $format = $page === 'reports' ? ($_GET['format'] ?? '') : '';
+            if (!in_array($format, ['', 'csv', 'print'], true)) {
+                throw new DomainException('Choose a valid report format.');
+            }
+            if ($format === 'csv') {
+                session_write_close();
+                $csv = fopen('php://temp', 'w+b');
+                OperationReport::csv($csv, $store->matching($filter), $timezone);
+                rewind($csv);
+                header('Content-Type: text/csv; charset=utf-8');
+                header('Content-Disposition: attachment; filename="dataresq-operations.csv"');
+                fpassthru($csv);
+                fclose($csv);
+                exit;
+            }
+            if ($page === 'reports') {
+                $summary = $store->summary($filter);
+            }
+            if ($format === 'print') {
+                $operations = iterator_to_array($store->matching($filter));
+                $print = true;
+            } else {
+                $pageNumber = filter_var($_GET['p'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100000]]);
+                if ($pageNumber === false) {
+                    $pageNumber = 1;
+                    throw new DomainException('Choose a valid page number.');
+                }
+                $operations = iterator_to_array($store->matching($filter, 51, ($pageNumber - 1) * 50));
+                $hasNext = count($operations) > 50;
+                if ($hasNext) {
+                    array_pop($operations);
+                }
+            }
         }
     }
 } catch (DomainException $exception) {
@@ -115,7 +207,7 @@ try {
 } catch (Throwable $exception) {
     http_response_code(503);
     $reference = $logger->error($exception, 'web:' . $page);
-    $error = 'SQL Server is unavailable or setup is incomplete. Follow the setup guide or run the connection check. Reference: ' . $reference;
+    $error = 'The request could not be completed. Check SQL Server and confirm the metadata schema is installed. Reference ' . $reference;
 }
 
 if ($page === 'status') {
@@ -124,20 +216,9 @@ if ($page === 'status') {
     exit;
 }
 
-$view = match ($page) {
-    'login' => 'login',
-    'dashboard' => 'dashboard',
-    'databases' => 'databases',
-    'backup' => 'backup',
-    'history' => 'history',
-    'settings' => 'settings',
-    'restore', 'reports' => 'planned',
-    default => 'not-found',
-};
-// Never render authenticated data/templates to an unauthenticated request after an error.
-if (empty($_SESSION['user'])) {
-    $view = 'login';
-    $page = 'login';
+$view = isset($pages[$page]) ? $page : 'not-found';
+if (empty($_SESSION['user']) || $page === 'login') {
+    $view = $page = 'login';
 }
 $requestKey = uuid();
 ob_start();

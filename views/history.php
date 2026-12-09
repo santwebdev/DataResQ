@@ -1,3 +1,10 @@
-<div class="page-heading"><div><span class="eyebrow">ACTIVITY LOG</span><h1>Operation history</h1><p class="muted">The latest 50 operations matching your selected status.</p></div><a class="button secondary" href="<?= e(url('history', ['status' => $filter ?? ''])) ?>">↻ Refresh history</a></div>
-<section class="panel"><div class="panel-heading"><div><h2>Backup operations</h2><p>Expand an operation for its destination and timestamps.</p></div><form method="get" action="/index.php" class="filter-form"><input type="hidden" name="page" value="history"><label class="sr-only" for="status">Filter by status</label><select id="status" name="status"><option value="">All statuses</option><?php foreach (['queued', 'running', 'succeeded', 'failed', 'needs_review'] as $value): ?><option value="<?= e($value) ?>" <?= ($filter ?? '') === $value ? 'selected' : '' ?>><?= e(ucwords(str_replace('_', ' ', $value))) ?></option><?php endforeach ?></select><button class="button secondary" type="submit">Filter</button></form></div><?php require __DIR__ . '/operations-table.php' ?></section>
-<div class="alert info">Needs review means the result could not be confirmed. Check SQL Server and any existing backup file before an administrator closes the job using the CLI. Interrupted jobs are never retried automatically.</div>
+<div class="page-heading">
+    <div><h1>Operation history</h1><p class="muted">Track backup and restore requests and their results.</p></div>
+    <a class="button secondary" href="<?= e(url('history', ['p' => $pageNumber] + $filters)) ?>">Refresh history</a>
+</div>
+<section class="panel">
+    <?php require __DIR__ . '/operation-filters.php'; ?>
+    <?php require __DIR__ . '/operations-table.php'; ?>
+    <?php require __DIR__ . '/operation-pagination.php'; ?>
+</section>
+<p class="alert info">Before closing a job that needs review, check SQL Server activity and any files or databases the job created.</p>

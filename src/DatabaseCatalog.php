@@ -26,6 +26,24 @@ final class DatabaseCatalog
             && in_array($name, $allowlist, true);
     }
 
+    public function requireNewRestoreTarget(string $name, string $source): void
+    {
+        if (!preg_match('/^[A-Za-z][A-Za-z0-9_]{0,127}$/D', $name)) {
+            throw new DomainException('Start the new database name with a letter and use only letters, digits, and underscores (up to 128 characters).');
+        }
+        if (in_array(strtolower($name), ['master', 'model', 'msdb', 'tempdb', 'mssqlsystemresource',
+            strtolower($source), strtolower($this->config->get('DB_DATABASE'))], true)) {
+            throw new DomainException('Choose a new database name.');
+        }
+        $statement = $this->pdo->prepare('SELECT DB_ID(?)');
+        $statement->execute([$name]);
+        $id = $statement->fetchColumn();
+        $statement->closeCursor();
+        if ($id !== null && $id !== false) {
+            throw new DomainException('That database already exists. Choose a new name.');
+        }
+    }
+
     public function requireBackupTarget(string $name): array
     {
         foreach ($this->all() as $row) {

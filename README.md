@@ -1,6 +1,16 @@
 # DataResQ
 
-DataResQ is a local Windows app for creating and verifying SQL Server backups. The app lists approved databases, queues full copy-only backups, and records results in History. Restore and Reports are planned. See [implementation progress](docs/PROGRESS.md) for the feature roadmap.
+DataResQ is a local Windows app for backing up and restoring SQL Server databases. It queues checksummed full copy-only backups, restores verified backups into new databases, and records each result. Administrators can filter and export reports and audit workspace configuration changes.
+
+## Documentation
+
+| Guide | What it covers |
+| --- | --- |
+| [Use cases](docs/USE_CASES.md) | Actor diagram, prerequisites, steps, expected results, and failure paths for each workflow |
+| [Operations guide](docs/OPERATIONS.md) | Configuration reference, permissions, CLI commands, upgrades, and interrupted jobs |
+| [Architecture](docs/ARCHITECTURE.md) | Components, browser routes, operation lifecycle, and metadata |
+| [Testing and demo walkthrough](docs/TESTING.md) | Windows acceptance results, sample data validation, and evidence |
+| [Implementation progress](docs/PROGRESS.md) | Implemented features and verification status |
 
 ## Local setup for a new team member
 
@@ -83,13 +93,15 @@ php scripts/console.php create-admin
 
 `check` should print the SQL Server version and confirm the connection. `install` creates the dedicated metadata database and its tables as needed, preserving existing data. `create-admin` prompts for your name, email, password, and confirmation. Choose a password of 12–72 bytes and enter it directly in PowerShell. Use the email and password from this step to sign in to the app.
 
+For an existing installation, stop the web server and worker, run `php scripts/console.php install` with the setup identity, and restart both processes. The installer migrates the metadata database in place. Existing accounts, jobs, and verified backups carry forward.
+
 In SSMS, open [`database/demo.sql`](database/demo.sql), connect to the same instance, and execute the entire script. It creates `DataResQ_Demo` with three sample customers. Skip this script if that sample database already exists. If `sqlcmd` is already installed, run the equivalent command below. Replace `localhost` with your server name if you use a named instance.
 
 ```powershell
 sqlcmd -S localhost -E -C -b -i database/demo.sql
 ```
 
-For a shared installation, see [runtime role grants](database/runtime-roles.sql) for the metadata account. Confirm that the worker identity can back up approved databases and run `RESTORE VERIFYONLY` before switching to dedicated runtime identities. See [the architecture notes](docs/ARCHITECTURE.md) for details on the web and worker connections.
+For a shared installation, see [runtime role grants](database/runtime-roles.sql) for the metadata account. Confirm that the worker identity can back up the approved databases, inspect and verify backup media, create a new database through RESTORE, and run `DBCC CHECKDB` on the restored copy before switching to dedicated runtime identities. See [the architecture notes](docs/ARCHITECTURE.md) for details on the web and worker connections.
 
 ### 6. Start DataResQ and verify a sample backup
 
@@ -112,30 +124,36 @@ Keep both terminals open. The development server serves only `public/` and liste
 3. Open **Create backup**, select `DataResQ_Demo`, and queue a backup.
 4. Open **History** and select **Refresh history** until the job shows **Succeeded**. Expand the job details and confirm that the listed `.bak` file exists in `C:\DataResQ\Backups`. A successful job means the worker completed the backup and SQL Server verified it with `RESTORE VERIFYONLY`.
 
+### 7. Restore, validate, and export the result
+
+1. Open **Restore**, select the verified `DataResQ_Demo` backup, and enter a new name such as `DataResQ_Demo_Recovery`.
+2. Queue the restore. In **History**, wait for **Succeeded** and expand **Operation details** to see the logical files and their new physical paths. The worker checks the restored database with `DBCC CHECKDB`.
+3. In SSMS, run both queries in [the verification checklist](docs/TESTING.md#demo-data-validation) and compare the three customer rows.
+4. Open **Reports** and filter by the requested date, status, and operation type. **Download CSV** includes all matches. **Print view** opens the same matches in a printer-friendly layout for printing or saving as PDF.
+
 ## Configuration notes
 
-- The `MANAGED_DATABASES` value is a comma-separated allowlist. Names must match SQL Server discovery results. The app excludes system databases, the metadata database, and databases that are offline or read-only.
+- Set `MANAGED_DATABASES` to a comma-separated list of database names in the server configuration. Use **Configuration** to approve sources within that list, set the backup directory, and change the display timezone. The page records changes with the administrator and timestamp.
+- Full backups require an online, writable, approved source. Restore uses the verified backup file of an approved source even if that source is offline or missing. SQL Server’s default data and log directories receive the restored files, and the worker generates a separate path for each logical file.
+- The backup directory applies to new backup requests. To read an older backup after changing the directory, keep its recorded file where SQL Server can read it.
 - To use SQL Authentication, set `DB_USERNAME` and `DB_PASSWORD` to a dedicated SQL login. The optional `WORKER_DB_USERNAME` and `WORKER_DB_PASSWORD` override only the worker’s target-database connection. Metadata operations continue to use the main database credentials.
 - The `.env` parser preserves backslashes, equals signs, `#`, and `$` literally. Optional matching quotes are removed. Environment variables override file values.
-- Use `php scripts/console.php worker --once` to process at most one job and exit. The dashboard refreshes counters every 10 seconds. Worker heartbeats update between jobs, so a long backup can delay the next heartbeat.
+- Use `php scripts/console.php worker --once` to process at most one job and exit. The dashboard refreshes counters every 10 seconds. Worker heartbeats update between jobs, so a long backup or restore can delay the next heartbeat.
 
 ## Failure and interruption handling
 
-- No worker: jobs remain queued; no success is fabricated.
-- Repeated submission: request identifiers deduplicate the same request; SQL Server enforces one active/unresolved job per source database.
-- Configuration/allowlist changes are revalidated immediately before execution.
-- Execution or verification failure: `needs_review` blocks another job for that database. A file or SQL command may still exist; no automatic retry or delete occurs.
-- A worker killed mid-operation may leave the job `running`. It stays visible and blocks another backup until manually checked.
+- Jobs stay queued until a worker claims them.
+- Repeating a request returns its original operation ID. SQL Server allows one active or unresolved job per source database and one active or unresolved restore per target.
+- The worker revalidates approvals, backup files, and destinations before execution.
+- A failure after a backup or restore starts can leave a job in `needs_review`. A worker that exits after claiming a job can leave it `running`. Both statuses hold the associated databases until manual review.
 
-To resolve a stuck/uncertain operation, stop **all** workers, inspect SQL Server activity and the backup file, ensure no related backup command remains active, and then run:
+To resolve a stuck or uncertain operation, stop **all** workers, inspect SQL Server activity and any resulting files or database, then confirm the SQL command has ended before running this command.
 
 ```powershell
 php scripts/console.php close-job OPERATION-UUID-FROM-HISTORY
 ```
 
-Type `CHECKED` only after those checks. This marks the record failed and releases the database; it never deletes a file, kills a SQL session, or labels an uncertain backup successful. Restart the worker afterward.
-
-`VERIFYONLY` is not a substitute for restoring and checking data. Backups on the same disk are a demonstration, not protection against loss of that disk. Actual restore testing is part of the second milestone.
+Type `CHECKED` after completing those checks. The command marks the record failed and releases the associated databases. Restart the worker to resume queued operations.
 
 ## Tests and project layout
 
@@ -149,13 +167,13 @@ See [Windows/SQL Server acceptance checks](docs/TESTING.md) for the full test ch
 
 ```text
 public/             Web entry point and local CSS/JavaScript
-src/                Configuration, sessions/authentication, SQL access, backup worker
+src/                Configuration, sessions/authentication, SQL access, backup and restore worker
 views/              Server-rendered page templates
 database/           Metadata schema, sample data, optional runtime roles
 scripts/            Administrative CLI and Windows launchers
 tests/              Application and HTTP smoke checks
-storage/            Private, ignored diagnostic logs
-docs/               Architecture, test checklist, progress
+storage/            Private diagnostic logs and local demo evidence
+docs/               Architecture, use cases, operations, testing, and progress
 ```
 
 ## Troubleshooting
@@ -164,9 +182,10 @@ docs/               Architecture, test checklist, progress
 | --- | --- |
 | PHP not recognized or wrong version | Run `Get-Command php` to see which executable PowerShell found. Add the correct PHP folder to Path and reopen PowerShell. |
 | pdo_sqlsrv missing | Check `php --ini`, matching DLL version/architecture/NTS, ODBC, and VC++ runtime. |
-| Sign-in unavailable | Run `check`, `install`, and `create-admin`; confirm the correct instance and Windows/SQL identity. |
-| Empty database list | Run the sample SQL script on the configured instance. Check the allowlist, database state, and visibility for your SQL login. |
-| Certificate error | Configure a trusted certificate; use the supplied local-only trust setting for a self-signed development instance. |
+| Sign-in unavailable | Confirm the SQL Server instance and identity with `check`. Run `install` if the schema needs setup or an upgrade, and use `create-admin` if you need a new account. |
+| Empty database list | Run the sample SQL script on the configured instance. Check the server allowlist, workspace approvals, database state, and visibility for your SQL login. |
+| Restore fails before execution | Check the chosen target name, access to the recorded backup file, the SQL Server default data and log folders, and the worker identity’s restore permissions. |
+| Certificate error | Configure a trusted certificate. For a local development instance with a self-signed certificate, use the supplied local trust setting. |
 | Job remains queued | Start the worker and check its terminal for errors. |
 | Needs review | Check SQL Server activity, its error log, and whether the service account can write to the backup folder. Follow the interruption steps above before closing the job. |
 | Port 8000 is in use | Stop an existing DataResQ development server, or use another local port such as 8001 in both the launch command and browser URL. |

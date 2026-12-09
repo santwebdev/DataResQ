@@ -10,3 +10,69 @@
 @media(max-width:920px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid{grid-template-columns:1fr}.form-grid .quick-guide{display:none}.page-heading h1{font-size:26px}.page-heading{align-items:flex-start}.topbar .breadcrumb{display:none}.account>span:not(.avatar){max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.login-story{padding:40px 10%}.login-panel{padding:30px}.panel-heading{flex-wrap:wrap}.settings-list{grid-template-columns:160px minmax(0,1fr)}footer span{display:none}}
 @media(max-width:650px){.sidebar{position:static;width:100%;padding:16px;display:block}.sidebar .brand{margin:0 0 17px;font-size:22px}.brand-icon{width:29px;height:32px}.sidebar-caption,.sidebar-bottom{display:none}.sidebar nav{display:flex;overflow-x:auto;gap:6px;padding-bottom:3px}.nav-link{flex-shrink:0;padding:9px 12px;font-size:11px;margin:0}.nav-icon{display:none}.nav-tag{font-size:8px}.workspace{margin-left:0}.topbar{height:57px;padding:0 18px}.account form{margin-left:1px}main#main-content{padding:25px 17px}.page-heading{gap:15px;flex-wrap:wrap;margin-bottom:23px}.page-heading h1{font-size:27px}.page-heading .eyebrow{font-size:9px}.stats-grid{gap:10px}.stat-card{padding:17px 14px}.stat-card strong{font-size:27px}.stat-card>span:not(.stat-icon){font-size:10px}.stat-card small{font-size:9px}.connection-strip{padding:17px 15px;align-items:flex-start}.connection-strip a{display:none}.panel-heading{padding:20px}.form-panel{padding:21px}.settings-list{grid-template-columns:1fr}.settings-list dt{padding-bottom:0;border:0}.settings-list dd{padding-top:4px}.filter-form{width:100%}.filter-form select{flex:1}footer{padding:17px;font-size:9px}.login-page{grid-template-columns:1fr}.login-story{min-height:auto;padding:25px}.login-story>div,.login-story>small{display:none}.login-story .brand{font-size:25px}.login-panel{padding:40px 25px;align-items:flex-start}.login-card h2{font-size:28px}.result-cell{min-width:220px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+.page-actions, .operation-pagination {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.operation-filters {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--line);
+}
+.operation-filters label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 600;
+}
+.operation-filters input, .operation-filters select {
+    min-height: 41px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: white;
+    color: var(--ink);
+}
+.operation-pagination {
+    justify-content: flex-end;
+    padding: 16px 24px;
+    border-top: 1px solid var(--line);
+}
+.report-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 28px;
+    margin: 0;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--line);
+}
+.report-summary dt { color: var(--muted); }
+.report-summary dd { margin: 2px 0 0; font-weight: 700; }
+.report-scope { margin: 16px 24px 0; }
+.approval-list { padding: 10px 14px; border: 1px solid var(--line); border-radius: 7px; }
+.approval-list legend { padding: 0 4px; font-weight: 600; }
+.approval-list label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.approval-list input { width: 16px; min-height: auto; accent-color: var(--accent); }
+.form-grid .settings-list { grid-template-columns: minmax(80px, 1fr) minmax(0, 1fr); }
+
+@media print {
+    body { background: white; color: black; }
+    .sidebar, .topbar, footer, .no-print, .operation-filters, .operation-pagination { display: none !important; }
+    .workspace { margin: 0; display: block; min-height: 0; }
+    main#main-content { padding: 0; }
+    .panel { overflow: visible; border: 0; box-shadow: none; }
+    .table-wrap { overflow: visible; }
+    .table-wrap table { width: 100%; }
+    .result-cell { min-width: 0; color: black; }
+    tr { break-inside: avoid; }
+    th, td { padding: 8px; }
+    .report-summary { padding: 8px; }
+    .report-scope { margin: 0 8px 8px; }
+}

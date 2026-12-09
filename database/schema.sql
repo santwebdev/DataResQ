@@ -19,7 +19,7 @@ BEGIN
         id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
         request_key UNIQUEIDENTIFIER NOT NULL UNIQUE,
         database_name NVARCHAR(128) NOT NULL,
-        operation_type VARCHAR(10) NOT NULL DEFAULT 'backup' CHECK (operation_type IN ('backup')),
+        operation_type VARCHAR(10) NOT NULL DEFAULT 'backup' CONSTRAINT ck_operations_type CHECK (operation_type IN ('backup', 'restore')),
         status VARCHAR(20) NOT NULL DEFAULT 'queued'
             CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'needs_review')),
         backup_path NVARCHAR(400) NOT NULL,

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use DataResQ\{BackupPath, BackupRunner, Config, Database, Logger, Security, SqlOperationStore, SqlServerBackupExecutor};
+use DataResQ\{BackupPath, BackupRunner, Config, Database, Logger, Security, SqlOperationStore, SqlServerBackupExecutor, SqlServerRestoreExecutor, WorkspaceSettings};
 
 /** @var Config $config */
 $config = require dirname(__DIR__) . '/src/bootstrap.php';
@@ -82,12 +82,14 @@ try {
                 $pdo->exec('CREATE DATABASE ' . Database::identifier($name));
             }
             $pdo = $database->connect();
-            $sql = file_get_contents($config->root . '/database/schema.sql');
-            if ($sql === false) throw new RuntimeException('Schema file is missing.');
-            foreach (preg_split('/^GO\s*$/mi', $sql) ?: [] as $batch) {
-                if (trim($batch) !== '') $pdo->exec($batch);
+            foreach (['schema.sql', 'milestone2.sql'] as $file) {
+                $sql = file_get_contents($config->root . '/database/' . $file);
+                if ($sql === false) throw new RuntimeException('Schema file is missing.');
+                foreach (preg_split('/^GO\s*$/mi', $sql) ?: [] as $batch) {
+                    if (trim($batch) !== '') $pdo->exec($batch);
+                }
             }
-            fwrite(STDOUT, 'Metadata schema installed. Existing tables and data were preserved. Next: create-admin.' . PHP_EOL);
+            fwrite(STDOUT, 'Metadata schema installed. Existing tables and data were preserved.' . PHP_EOL);
             break;
         case 'create-admin':
             $name = ask('Administrator name: ');
@@ -110,10 +112,14 @@ try {
         case 'worker':
             $once = ($argv[2] ?? '') === '--once';
             $pdo = $database->connect();
-            $executor = new SqlServerBackupExecutor($database->connect('master', true), $config);
-            $runner = new BackupRunner(new SqlOperationStore($pdo), $executor, $config, $logger);
+            $target = $database->connect('master', true);
+            $store = new SqlOperationStore($pdo);
+            $settings = new WorkspaceSettings($pdo, $config);
             fwrite(STDOUT, 'Worker ready. Press Ctrl+C to stop. Interrupted operations require manual review.' . PHP_EOL);
             do {
+                $effective = $settings->effective($settings->load());
+                $runner = new BackupRunner($store, new SqlServerBackupExecutor($target, $effective), $effective, $logger,
+                    new SqlServerRestoreExecutor($target, $effective, $store));
                 $worked = $runner->runOnce();
                 if ($worked) fwrite(STDOUT, gmdate('c') . ' Processed one operation. Check History for its result.' . PHP_EOL);
                 if (!$once && !$worked) sleep(3);
@@ -122,7 +128,7 @@ try {
         case 'close-job':
             $id = $argv[2] ?? '';
             if (!Security::uuidValid($id)) throw new RuntimeException('Usage: php scripts/console.php close-job UUID');
-            fwrite(STDOUT, 'First stop all DataResQ workers. Confirm the backup command has ended in SQL Server and inspect any existing backup file.' . PHP_EOL);
+            fwrite(STDOUT, 'First stop all DataResQ workers. Confirm the command has ended in SQL Server and inspect any resulting files or restored database.' . PHP_EOL);
             if (ask('Type CHECKED to mark this operation failed and release the database: ') !== 'CHECKED') {
                 throw new RuntimeException('No changes made.');
             }
@@ -130,7 +136,7 @@ try {
             fwrite(STDOUT, $changed ? 'Operation closed as failed. No file was removed or retried.' . PHP_EOL : 'No running or unresolved operation matched.' . PHP_EOL);
             break;
         case 'help':
-            fwrite(STDOUT, "DataResQ console\n\n  check                  Check PHP, configuration and SQL connection\n  install                Create metadata database/tables (setup identity)\n  create-admin           Create a password-hashed administrator\n  worker [--once]        Process queued backups\n  close-job UUID         Close a manually checked interrupted job\n");
+            fwrite(STDOUT, "DataResQ console\n\n  check                  Check PHP, configuration and SQL connection\n  install                Create metadata database/tables (setup identity)\n  create-admin           Create a password-hashed administrator\n  worker [--once]        Process queued backups and restores\n  close-job UUID         Close a manually checked interrupted job\n");
             break;
         default:
             throw new RuntimeException('Unknown command. Run php scripts/console.php help.');

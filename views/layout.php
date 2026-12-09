@@ -19,11 +19,10 @@
             'restore' => ['↶', 'Restore'], 'history' => ['◷', 'History'], 'reports' => ['▥', 'Reports'], 'settings' => ['⚙', 'Configuration']] as $key => [$icon, $label]): ?>
             <a href="<?= e(url($key)) ?>" class="nav-link <?= $page === $key ? 'active' : '' ?>" <?= $page === $key ? 'aria-current="page"' : '' ?>>
                 <span class="nav-icon" aria-hidden="true"><?= e($icon) ?></span><?= e($label) ?>
-                <?php if (in_array($key, ['restore', 'reports'], true)): ?><span class="nav-tag">Later</span><?php endif ?>
             </a>
         <?php endforeach ?>
     </nav>
-    <div class="sidebar-bottom"><span class="local-dot"></span> Local dissertation workspace<p>Milestone 1 · Backup management</p></div>
+    <div class="sidebar-bottom"><span class="local-dot"></span> Local SQL Server workspace</div>
 </aside>
 <div class="workspace">
     <header class="topbar"><span>Workspace <span class="breadcrumb">/ <?= e($title) ?></span></span>

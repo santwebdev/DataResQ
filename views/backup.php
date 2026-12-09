@@ -11,6 +11,6 @@ $selected = isset($_GET['database']) && is_string($_GET['database']) ? $_GET['da
         <label for="destination">Backup folder</label><input id="destination" value="<?= e($config->get('BACKUP_DIRECTORY')) ?>" readonly><p class="field-note">SQL Server writes the file here. Each operation receives its own unique .bak filename.</p>
         <div class="backup-options"><span>Backup type <strong>Full database</strong></span><span>Mode <strong>Copy only</strong></span><span>Validation <strong>Checksum + VERIFYONLY</strong></span></div>
         <div class="alert info">Keep the worker terminal running. The request stays queued until a worker picks it up.</div>
-        <button class="button primary" type="submit" <?= $eligible === [] || $error !== null ? 'disabled' : '' ?>>Queue backup <span aria-hidden="true">→</span></button>
+        <button class="button primary" type="submit" <?= $eligible === [] ? 'disabled' : '' ?>>Queue backup <span aria-hidden="true">→</span></button>
     </form>
 </section><aside class="panel quick-guide"><span class="eyebrow">WHAT HAPPENS NEXT</span><h2>From request to result</h2><ol><li><strong>Queued</strong><span>Your request is recorded before execution.</span></li><li><strong>Running</strong><span>SQL Server creates the full backup with checksums.</span></li><li><strong>Verified</strong><span>VERIFYONLY checks backup readability and completeness.</span></li></ol><p class="muted small">Verification is useful evidence, but an actual restore test is still required to demonstrate recovery.</p></aside></div>

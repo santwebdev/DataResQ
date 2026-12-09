@@ -1,22 +1,16 @@
 # Implementation progress
 
-First implementation milestone: approximately 50% of the local dissertation/demo feature scope. This is a feature-grouping estimate, not measured effort or completed Windows acceptance.
+DataResQ’s backup, restore, reporting, and configuration workflows are implemented. The Windows integration run used PHP 8.4.28, PDO_SQLSRV 5.14.0, and SQL Server 2025 Developer Edition.
 
-| Step | Deliverable | State |
-| --- | --- | --- |
-| 1 | Project structure, free stack, configuration, SQL schema | Implemented |
-| 2 | CLI administrator creation, login, sessions, CSRF, account lockout | Implemented; SQL login behavior needs Windows integration |
-| 3 | Responsive dashboard, approved database listing | Implemented; live discovery needs Windows integration |
-| 4 | Full backup queue, CLI worker, checksum/VERIFYONLY flow | Implemented; actual backup/permissions pending Windows integration |
-| 5 | Backup history, status filter/details, read-only configuration | Implemented; live records pending Windows integration |
-| 6 | Restore into a new database, validation, logical-file mapping | Planned |
-| 7 | Date filters, reports, CSV export, printable output | Planned |
-| 8 | Editable approved configuration and change audit | Planned |
-| 9 | Windows SQL integration and real restore/data validation | Pending |
-| 10 | Final walkthrough, dissertation screenshots/test evidence | Pending |
+| Deliverable | Status |
+| --- | --- |
+| Administrator sign-in, sessions, CSRF, and approved database listing | Implemented |
+| Queued copy-only backups and checksum verification | Verified with SQL Server and two worker processes |
+| Restore to a new database with logical file mapping | Verified with an isolated demo copy |
+| Recovery validation | Three customer rows matched the source and an independent `DBCC CHECKDB` returned no errors |
+| Operation history, date filters, CSV export, and printable reports | Verified through authenticated HTTP requests |
+| Editable workspace settings and audit trail | Verified saves, approval enforcement, stale-write protection, and no-op saves |
+| Metadata upgrade | Tested on the original schema and applied to the local metadata database, preserving its administrator, history, and verified backup |
+| Walkthrough and evidence | Available in the [README](../README.md), [use cases](USE_CASES.md), [operations guide](OPERATIONS.md), testing notes, and local screenshots |
 
-The initial workspace contained no .git repository or remote information. No branch, commit, or GitHub publication was created automatically. Suggested branch: `feature/dataresq-mvp`.
-
-The runtime is PHP 8.4+ with PDO_SQLSRV. No mandatory PHP packages, JavaScript build system, paid APIs, cloud account, or external UI assets are used. Budget assumes an existing Windows computer and local storage.
-
-The next implementation session should first run the README setup/checklist on the target Windows SQL Server instance, resolve integration issues, then implement the restore service using those real backup files. Reports/configuration follow the restore workflow.
+The [Windows acceptance notes](TESTING.md) document the cases exercised, environment-specific checks, and repeatable demo commands.

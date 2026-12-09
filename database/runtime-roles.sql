@@ -14,7 +14,11 @@ GRANT SELECT, INSERT ON dbo.operations TO dataresq_web;
 GRANT SELECT ON dbo.worker_status TO dataresq_web;
 
 GRANT SELECT, UPDATE ON dbo.operations TO dataresq_worker;
-GRANT INSERT ON dbo.backup_files TO dataresq_worker;
+GRANT SELECT, INSERT ON dbo.backup_files TO dataresq_worker;
+GRANT SELECT ON dbo.backup_files TO dataresq_web;
+GRANT SELECT, UPDATE ON dbo.workspace_settings TO dataresq_web;
+GRANT SELECT ON dbo.workspace_settings TO dataresq_worker;
+GRANT SELECT, INSERT ON dbo.settings_audit TO dataresq_web;
 GRANT SELECT, UPDATE ON dbo.worker_status TO dataresq_worker;
 
 -- Example only; substitute users that already exist in this metadata database:
@@ -24,6 +28,5 @@ GRANT SELECT, UPDATE ON dbo.worker_status TO dataresq_worker;
 -- The CLI currently uses DB_USERNAME/DB_PASSWORD for metadata operations, so the
 -- main identity needs BOTH roles when running the worker with that configuration.
 -- WORKER_DB_USERNAME changes the master/target connection only.
--- These roles do NOT grant target backup or VERIFYONLY permissions. Configure
--- those separately on approved databases/the SQL Server instance. Do not grant
--- sysadmin to work around a missing runtime permission.
+-- Configure engine permissions separately for backup, backup media inspection,
+-- new-database restore, and DBCC CHECKDB on the restored database.
