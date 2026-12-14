@@ -73,7 +73,7 @@ Get-CimInstance Win32_Service |
     Select-Object Name, StartName, State
 ```
 
-SQL Server writes the `.bak` file. Grant **Modify** on the folder to the `StartName` for your instance in the folder’s **Properties → Security** tab. For a default instance running as `NT SERVICE\MSSQLSERVER`, you can use this command. Substitute the service account shown above for a named instance. If Windows denies the folder creation or permission change, run that step in an administrator PowerShell window.
+SQL Server writes the `.bak` and `.trn` files. Grant **Modify** on the folder to the `StartName` for your instance in the folder’s **Properties → Security** tab. For a default instance running as `NT SERVICE\MSSQLSERVER`, you can use this command. Substitute the service account shown above for a named instance. If Windows denies the folder creation or permission change, run that step in an administrator PowerShell window.
 
 ```powershell
 icacls 'C:\DataResQ\Backups' /grant 'NT SERVICE\MSSQLSERVER:(OI)(CI)M'
@@ -93,7 +93,7 @@ php scripts/console.php create-admin
 
 `check` should print the SQL Server version and confirm the connection. `install` creates the dedicated metadata database and its tables as needed, preserving existing data. `create-admin` prompts for your name, email, password, and confirmation. Choose a password of 12–72 bytes and enter it directly in PowerShell. Use the email and password from this step to sign in to the app.
 
-For an existing installation, stop the web server and worker, run `php scripts/console.php install` with the setup identity, and restart both processes. The installer migrates the metadata database in place. Existing accounts, jobs, and verified backups carry forward.
+For an existing installation, stop the web server and worker, run `php scripts/console.php install` with the setup identity, and restart both processes. The installer applies pending migrations in place, including `database/recovery.sql` for transaction log backups, schedules, and recovery options. Existing accounts, jobs, and verified backups carry forward.
 
 In SSMS, open [`database/demo.sql`](database/demo.sql), connect to the same instance, and execute the entire script. It creates `DataResQ_Demo` with three sample customers. Skip this script if that sample database already exists. If `sqlcmd` is already installed, run the equivalent command below. Replace `localhost` with your server name if you use a named instance.
 
@@ -121,32 +121,73 @@ Keep both terminals open. The development server serves only `public/` and liste
 
 1. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with the app account you created.
 2. Open **Configuration** and confirm that `DataResQ_Demo` is checked. Then open **Databases** to confirm it is online.
-3. Open **Create backup**, select `DataResQ_Demo`, and queue a backup.
+3. Open **Create backup**, select `DataResQ_Demo` and **Full backup (copy only)**, then select **Queue backup**.
 4. Open **History** and select **Refresh history** until the job shows **Succeeded**. Expand the job details and confirm that the listed `.bak` file exists in `C:\DataResQ\Backups`. A successful job means the worker completed the backup and SQL Server verified it with `RESTORE VERIFYONLY`.
 
 ### 7. Restore, validate, and export the result
 
-1. Open **Restore**, select the verified `DataResQ_Demo` backup, and enter a new name such as `DataResQ_Demo_Recovery`.
+1. Open **Restore → Restore to a new database**, select the verified `DataResQ_Demo` backup, and enter a new name such as `DataResQ_Demo_Recovery`.
 2. Queue the restore. In **History**, wait for **Succeeded** and expand **Operation details** to see the logical files and their new physical paths. The worker checks the restored database with `DBCC CHECKDB`.
 3. In SSMS, run both queries in [the verification checklist](docs/TESTING.md#demo-data-validation) and compare the three customer rows.
 4. Open **Reports** and filter by the requested date, status, and operation type. **Download CSV** includes all matches. **Print view** opens the same matches in a printer-friendly layout for printing or saving as PDF.
 
 ## Configuration notes
 
-- Open **Configuration → Approved source databases** to see user databases discovered on the connected SQL Server. To enable a newly created database, refresh the list, select it, and save. Configuration also lets you set the backup directory and display timezone. Each change records the administrator and timestamp.
-- Backups require an online, writable, approved source. Restore to a new database generates separate paths in SQL Server’s default directories. Restore to the original database uses its existing paths after checking their compatibility with the backup.
+- Open **Configuration → Approved source databases** to see user databases discovered on the connected SQL Server. To enable a newly created database, refresh the list, select it, and save. Configuration also lets you set the backup directory and display timezone.
 - The backup directory applies to new backup requests. To read an older backup after changing the directory, keep its recorded file where SQL Server can read it.
 - To use SQL Authentication, set `DB_USERNAME` and `DB_PASSWORD` to a dedicated SQL login. The optional `WORKER_DB_USERNAME` and `WORKER_DB_PASSWORD` override only the worker’s target-database connection. Metadata operations continue to use the main database credentials.
 - The `.env` parser preserves backslashes, equals signs, `#`, and `$` literally. Optional matching quotes are removed. Environment variables override file values.
 - Use `php scripts/console.php worker --once` to process at most one job and exit. The dashboard refreshes counters every 10 seconds. Worker heartbeats update between jobs, so a long backup or restore can delay the next heartbeat.
 
-## Scheduled backups and recovery
+## Backup and restore workflows
 
-1. Use SQL Server’s `FULL` recovery model for the approved database. In **Configuration**, enable **Scheduled database protection** for it. The worker establishes a recovery full backup, then takes daily recovery full backups and transaction log backups every 15 minutes while it is running. The **Create backup** screen also supports both job types manually.
-2. Open **Restore** to see recorded coverage for the last 72 hours. Choose **Restore existing database from a full backup** to recover to that backup’s state, or **Restore existing database to a specific time** on SQL Server 2022 and later. Point-in-time coverage requires a full backup and a continuous sequence of verified logs through the selected time. A new schedule builds this history as it runs.
-3. Type the original database name to confirm an overwrite. Schedule a maintenance window so users can disconnect. The worker validates the media and original file paths, takes exclusive access, and checks the recovered database with `DBCC CHECKDB`.
+### Choose a backup type
 
-Keep the full backup preceding the oldest recovery time you need and every log backup required after it. DataResQ retains verified media by default. See [operating scheduled protection and recovery](docs/OPERATIONS.md#scheduled-protection-and-recovery) for storage and troubleshooting.
+Open **Create backup**, select an approved, online, writable source database, choose a **Backup type**, and select **Queue backup**. Keep the worker running and follow the job in **History**.
+
+| Backup type | What it does | When to use it |
+| --- | --- | --- |
+| **Full backup (copy only)** | Creates a standalone full backup (`.bak`) without changing SQL Server's differential backup base. | Take a one-off snapshot or make a test copy. |
+| **Recovery full backup (.bak)** | Creates a regular full backup for an approved database in the `FULL` recovery model. | Establish or refresh the starting point for a recovery chain. |
+| **Transaction log backup (.trn)** | Captures transaction log records. Requires `FULL` recovery and a verified recovery full backup for the current chain. | Extend the range of times you can recover to. |
+
+SQL Server writes the file with checksums. The worker runs `RESTORE VERIFYONLY` and reads the backup header before marking the job **Succeeded**. DataResQ records the file path and the media details used to validate later restores.
+
+### Build a recovery chain
+
+1. In **Configuration**, approve a database that uses SQL Server's `FULL` recovery model. For automatic backups, select it under **Scheduled database protection** and save. With the worker running, DataResQ establishes a recovery full backup, refreshes it daily, and queues transaction log backups at 15-minute intervals. Active jobs can delay the next scheduled backup.
+2. For manual protection, queue **Recovery full backup (.bak)** and wait for **Succeeded** in **History**. Then queue **Transaction log backup (.trn)**. Repeat the log backups to extend coverage.
+3. Open **Restore → Recorded recovery coverage**. On SQL Server 2022 or later, DataResQ shows the recoverable intervals from the last 72 hours in the configured display timezone. Each interval depends on a verified full backup followed by a continuous sequence of verified transaction log backups. If coverage has a gap, check History for failed jobs and whether another backup tool took a log backup in that interval.
+
+Keep the full backup that precedes the earliest recovery time you need and every required `.trn` file after it. The 72-hour display is a lookback window. DataResQ retains its backup files. [Scheduled protection and recovery](docs/OPERATIONS.md#scheduled-protection-and-recovery)
+
+### Choose a restore mode
+
+| Restore mode | What to select | Result |
+| --- | --- | --- |
+| **Restore to a new database** | Select a verified full backup and enter a unique database name. Select **Queue restore**. | Creates a copy with separate files in SQL Server's default data and log directories. |
+| **Restore existing database from a full backup** | Select a verified full backup for the original approved database. Type that database's name and select **Queue overwrite**. | Replaces the original database with the state captured by the full backup. |
+| **Restore existing database to a specific time** | Select the original database and enter a time within its recorded coverage in the displayed timezone. Type the database name and select **Queue overwrite**. | Restores a full backup and replays its verified transaction logs to the selected time using SQL Server's `STOPAT`. |
+
+For an overwrite, use a maintenance window. The restore disconnects active users, and changes after the recovery point are lost from the original database. Before starting, the worker verifies the required media and checks the original database identity and file layout. Every restore is marked **Succeeded** only after the target comes online and passes `DBCC CHECKDB`.
+
+## Backup and restore logs
+
+- **History** tracks jobs from **Queued** through **Running** to **Succeeded**, **Failed**, or **Needs review**. From **Restore**, select **Restore history** to show restore jobs. Expand **Operation details** for the job ID, backup path, start and finish times, and restored file paths when available. The row shows the result and any error reference.
+- **Reports** filters operations by type, status, and request dates in the display timezone. **Download CSV** exports all matching rows, including restore mode and recovery time when available. **Print view** opens the matching results for printing or saving as PDF.
+- **Configuration → Configuration changes** shows the latest 50 saved changes, including the administrator, timestamp, and before and after values for the database approvals, scheduled protection, backup directory, and display timezone.
+
+For a failed job, look up its **Reference** in the private application log from PowerShell. Use the SQLSTATE and native error code, when present, with the time and database from History to check SQL Server's error log.
+
+```powershell
+Select-String -LiteralPath storage/app.log -SimpleMatch 'REFERENCE-FROM-HISTORY'
+```
+
+If History shows **Unavailable for recovery**, find the original path and **Backup file ID** in that backup job's details. Make the original file readable to SQL Server at its recorded path, then run the following command with the backup file ID. When verification succeeds, DataResQ makes the backup available for recovery again.
+
+```powershell
+php scripts/console.php recheck-media BACKUP-FILE-UUID
+```
 
 ## Failure and interruption handling
 
@@ -194,6 +235,7 @@ docs/               Architecture, use cases, operations, testing, and progress
 | Empty database list | Run the sample SQL script on the configured instance. In **Configuration**, check database discovery and approvals. Check the source’s state and visibility for your SQL login. |
 | Restore fails before execution | Check the chosen target name, access to the recorded backup file, the SQL Server default data and log folders, and the worker identity’s restore permissions. |
 | Certificate error | Configure a trusted certificate. For a local development instance with a self-signed certificate, use the supplied local trust setting. |
+| Worker exits after `Worker ready` with SQLSTATE `42S22` | SQL Server reported an invalid column (error 207). After an upgrade, check that `DB_SERVER` and `DB_DATABASE` point to the intended metadata database. Stop the web server and worker, run `php scripts/console.php install` with the setup identity, then restart both. The migration preserves existing accounts, job history, and backup records. |
 | Job remains queued | Start the worker and check its terminal for errors. |
 | Needs review | Check SQL Server activity, its error log, and whether the service account can write to the backup folder. Follow the interruption steps above before closing the job. |
 | Port 8000 is in use | Stop an existing DataResQ development server, or use another local port such as 8001 in both the launch command and browser URL. |
