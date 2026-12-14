@@ -13,8 +13,8 @@ GRANT SELECT, UPDATE ON dbo.users TO dataresq_web;
 GRANT SELECT, INSERT ON dbo.operations TO dataresq_web;
 GRANT SELECT ON dbo.worker_status TO dataresq_web;
 
-GRANT SELECT, UPDATE ON dbo.operations TO dataresq_worker;
-GRANT SELECT, INSERT ON dbo.backup_files TO dataresq_worker;
+GRANT SELECT, INSERT, UPDATE ON dbo.operations TO dataresq_worker;
+GRANT SELECT, INSERT, UPDATE ON dbo.backup_files TO dataresq_worker;
 GRANT SELECT ON dbo.backup_files TO dataresq_web;
 GRANT SELECT, UPDATE ON dbo.workspace_settings TO dataresq_web;
 GRANT SELECT ON dbo.workspace_settings TO dataresq_worker;

@@ -27,12 +27,13 @@ final class BackupPath
         return rtrim($directory, '\\');
     }
 
-    public static function forOperation(string $directory, string $operationId): string
+    public static function forOperation(string $directory, string $operationId, string $type = 'backup'): string
     {
         if (!Security::uuidValid($operationId)) {
             throw new DomainException('Invalid backup operation identifier.');
         }
         // A database name is never used as a filesystem path.
-        return self::directory($directory) . '\\dataresq_' . strtolower($operationId) . '.bak';
+        $extension = $type === 'log_backup' ? '.trn' : '.bak';
+        return self::directory($directory) . '\\dataresq_' . strtolower($operationId) . $extension;
     }
 }

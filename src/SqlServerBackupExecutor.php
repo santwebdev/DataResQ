@@ -3,33 +3,41 @@ declare(strict_types=1);
 
 namespace DataResQ;
 
+use DomainException;
 use PDO;
 
 final class SqlServerBackupExecutor implements BackupExecutor
 {
-    public function __construct(private PDO $pdo, private Config $config) {}
+    private readonly SqlBackupMedia $media;
 
-    public function assertTarget(string $database): void
+    public function __construct(private PDO $pdo, private Config $config, private SqlOperationStore $store)
     {
-        (new DatabaseCatalog($this->pdo, $this->config))->requireBackupTarget($database);
+        $this->media = new SqlBackupMedia($pdo, $config);
     }
 
-    public function backup(string $database, string $path): void
+    public function assertTarget(string $database, string $type): void
     {
-        $statement = $this->pdo->prepare('BACKUP DATABASE ' . Database::identifier($database)
-            . ' TO DISK = ? WITH COPY_ONLY, CHECKSUM, STOP_ON_ERROR, NOFORMAT, NOINIT');
-        $statement->setAttribute(PDO::SQLSRV_ATTR_QUERY_TIMEOUT,
-            $this->config->integer('BACKUP_QUERY_TIMEOUT_SECONDS', 3600, 30, 86400));
-        $statement->execute([$path]);
-        Database::consume($statement);
+        $catalog = new DatabaseCatalog($this->pdo, $this->config);
+        $row = $catalog->requireBackupTarget($database);
+        if ($type !== 'backup' && $row['recovery_model_desc'] !== 'FULL') {
+            throw new DomainException('Transaction log protection requires the FULL recovery model.');
+        }
+        if ($type === 'log_backup' && $this->store->baselineAt($database, $catalog->recoveryIdentity($database)) === null) {
+            throw new DomainException('Create a verified recovery full backup for the current recovery chain first.');
+        }
     }
 
-    public function verify(string $path): void
+    public function backup(string $database, string $path, string $type): void
     {
-        $statement = $this->pdo->prepare('RESTORE VERIFYONLY FROM DISK = ? WITH CHECKSUM, STOP_ON_ERROR');
-        $statement->setAttribute(PDO::SQLSRV_ATTR_QUERY_TIMEOUT,
-            $this->config->integer('BACKUP_QUERY_TIMEOUT_SECONDS', 3600, 30, 86400));
-        $statement->execute([$path]);
-        Database::consume($statement);
+        $kind = $type === 'log_backup' ? 'LOG' : 'DATABASE';
+        $copyOnly = $type === 'backup' ? 'COPY_ONLY, ' : '';
+        Database::consume($this->media->execute('BACKUP ' . $kind . ' ' . Database::identifier($database)
+            . ' TO DISK = ? WITH ' . $copyOnly . 'CHECKSUM, STOP_ON_ERROR, NOFORMAT, NOINIT', [$path]));
+    }
+
+    public function verify(string $path, string $database, string $type): array
+    {
+        $this->media->verify($path);
+        return $this->media->header($path, $database, $type);
     }
 }

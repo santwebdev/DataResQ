@@ -50,9 +50,18 @@ Run commands from the project root in PowerShell.
 | `php scripts/console.php worker` | Process queued backup and restore jobs continuously. |
 | `php scripts/console.php worker --once` | Process at most one job and exit. |
 | `php scripts/console.php close-job <operation-id>` | Close a checked `running` or `needs_review` operation as `failed`. |
+| `php scripts/console.php recheck-media <backup-id>` | Verify and reinstate a backup after file access is restored. |
 | `php scripts/console.php help` | Show CLI commands. |
 
-For an upgrade, let active work finish or review interrupted jobs, stop the web server and worker, run `install` with the setup identity, and restart both processes. Verify that the existing administrator can sign in and History still shows the previous operations. [Windows acceptance checks](TESTING.md)
+For an upgrade, let active work finish or review interrupted jobs, stop the web server and worker, and run `install` with the setup identity. Reapply `database/runtime-roles.sql` if the workspace uses the optional metadata roles. After restart, verify that the existing administrator can sign in and History still shows the previous operations. [Windows acceptance checks](TESTING.md)
+
+## Scheduled protection and recovery
+
+- Schedule only approved `FULL` recovery databases. Keep the worker running and monitor backup job results and recorded coverage on the Restore page. A missed interval can increase how much recent data would be lost after a failure. Coordinate regular full and log backups with other backup software, since log backups made outside DataResQ can be required to fill a gap in its catalogued chain.
+- Keep the full backup that precedes the oldest recovery time you need, even if it is older than 72 hours. Keep every required `.trn` from that backup through the latest covered time and protect the backup directory from changes. DataResQ retains its backup files. Before manually archiving media, test the remaining recovery chain.
+- An overwrite reuses the original files when the file layouts and database identity match. For an offline database or one that cannot start, the worker can use the primary file GUID from SQL Server’s master catalog when the database family GUID is unavailable. A changed layout or an unverifiable identity requires DBA review.
+- If a media file fails validation, use the backup job’s details in History to find its recorded path and **Backup file ID**. Make the original file readable at that path, then run `recheck-media` with that ID. For older full backups the command can also record the missing header information.
+- An interruption after an overwrite begins can leave the database `RESTORING`, single-user, or restricted. Check SQL Server and decide how to finish recovery before running `close-job`. The worker reserves the affected database until review is complete.
 
 ## Operation status and interruption handling
 

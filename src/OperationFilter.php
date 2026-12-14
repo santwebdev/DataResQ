@@ -10,7 +10,7 @@ use DomainException;
 final class OperationFilter
 {
     public const STATUSES = ['queued', 'running', 'succeeded', 'failed', 'needs_review'];
-    public const TYPES = ['backup' => 'Full backup', 'restore' => 'Restore'];
+    public const TYPES = ['backup' => 'Full backup', 'base' => 'Recovery full backup', 'log_backup' => 'Transaction log backup', 'restore' => 'Restore'];
 
     public readonly array $values;
     public readonly array $parameters;

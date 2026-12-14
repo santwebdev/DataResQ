@@ -13,6 +13,10 @@
                     <?php if ($operation['restore_target'] !== null): ?>
                         <small class="cell-note">Target <?= e($operation['restore_target']) ?></small>
                     <?php endif ?>
+                    <?php if (($operation['restore_mode'] ?? null) === 'existing'): ?>
+                        <small class="cell-note">Overwrite existing database<?= empty($operation['restore_at']) ? ''
+                            : ' · ' . e(timestamp($operation['restore_at'], $timezone)) ?></small>
+                    <?php endif ?>
                     <small class="cell-note"><?= e(\DataResQ\OperationFilter::TYPES[$operation['operation_type']]) ?> · <?= e($operation['user_name']) ?></small>
                     <?php if (empty($print)): ?>
                         <details>
@@ -20,6 +24,12 @@
                             <dl class="operation-details">
                                 <dt>ID</dt><dd><?= e($operation['id']) ?></dd>
                                 <dt>Backup file</dt><dd><?= e($operation['backup_path']) ?></dd>
+                                <?php if (!empty($operation['backup_file_id'])): ?>
+                                    <dt>Backup file ID</dt><dd><?= e($operation['backup_file_id']) ?></dd>
+                                <?php endif ?>
+                                <?php if (!empty($operation['unusable_at'])): ?>
+                                    <dt>Media status</dt><dd>Unavailable for recovery</dd>
+                                <?php endif ?>
                                 <dt>Started</dt><dd><?= e(timestamp($operation['started_at'], $timezone)) ?></dd>
                                 <dt>Finished</dt><dd><?= e(timestamp($operation['finished_at'], $timezone)) ?></dd>
                                 <?php foreach ($restoredFiles ?? [] as $file): ?>

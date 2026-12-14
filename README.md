@@ -1,6 +1,6 @@
 # DataResQ
 
-DataResQ is a local Windows app for backing up and restoring SQL Server databases. It queues checksummed full copy-only backups, restores verified backups into new databases, and records each result. Administrators can filter and export reports and audit workspace configuration changes.
+DataResQ is a local Windows app for backing up and restoring SQL Server databases. It verifies full and transaction log backups, supports scheduled protection, and restores either to a new database or over the original database. Administrators can filter and export results and audit workspace configuration changes.
 
 ## Documentation
 
@@ -134,11 +134,19 @@ Keep both terminals open. The development server serves only `public/` and liste
 ## Configuration notes
 
 - Open **Configuration → Approved source databases** to see user databases discovered on the connected SQL Server. To enable a newly created database, refresh the list, select it, and save. Configuration also lets you set the backup directory and display timezone. Each change records the administrator and timestamp.
-- Full backups require an online, writable, approved source. Restore uses the verified backup file of an approved source even if that source is offline or missing. SQL Server’s default data and log directories receive the restored files, and the worker generates a separate path for each logical file.
+- Backups require an online, writable, approved source. Restore to a new database generates separate paths in SQL Server’s default directories. Restore to the original database uses its existing paths after checking their compatibility with the backup.
 - The backup directory applies to new backup requests. To read an older backup after changing the directory, keep its recorded file where SQL Server can read it.
 - To use SQL Authentication, set `DB_USERNAME` and `DB_PASSWORD` to a dedicated SQL login. The optional `WORKER_DB_USERNAME` and `WORKER_DB_PASSWORD` override only the worker’s target-database connection. Metadata operations continue to use the main database credentials.
 - The `.env` parser preserves backslashes, equals signs, `#`, and `$` literally. Optional matching quotes are removed. Environment variables override file values.
 - Use `php scripts/console.php worker --once` to process at most one job and exit. The dashboard refreshes counters every 10 seconds. Worker heartbeats update between jobs, so a long backup or restore can delay the next heartbeat.
+
+## Scheduled backups and recovery
+
+1. Use SQL Server’s `FULL` recovery model for the approved database. In **Configuration**, enable **Scheduled database protection** for it. The worker establishes a recovery full backup, then takes daily recovery full backups and transaction log backups every 15 minutes while it is running. The **Create backup** screen also supports both job types manually.
+2. Open **Restore** to see recorded coverage for the last 72 hours. Choose **Restore existing database from a full backup** to recover to that backup’s state, or **Restore existing database to a specific time** on SQL Server 2022 and later. Point-in-time coverage requires a full backup and a continuous sequence of verified logs through the selected time. A new schedule builds this history as it runs.
+3. Type the original database name to confirm an overwrite. Schedule a maintenance window so users can disconnect. The worker validates the media and original file paths, takes exclusive access, and checks the recovered database with `DBCC CHECKDB`.
+
+Keep the full backup preceding the oldest recovery time you need and every log backup required after it. DataResQ retains verified media by default. See [operating scheduled protection and recovery](docs/OPERATIONS.md#scheduled-protection-and-recovery) for storage and troubleshooting.
 
 ## Failure and interruption handling
 

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use DataResQ\{BackupExecutor, BackupPath, BackupRunner, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, OperationStore, RestoreExecutor, Security, SqlServerRestoreExecutor};
+use DataResQ\{BackupExecutor, BackupPath, BackupRunner, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, OperationStore, RecoveryPlan, RestoreExecutor, Security, SqlServerRestoreExecutor};
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -64,20 +64,21 @@ final class TestExecutor implements BackupExecutor
 {
     public array $events = [];
     public function __construct(private string $failurePoint = '') {}
-    public function assertTarget(string $database): void
+    public function assertTarget(string $database, string $type): void
     {
         $this->events[] = 'validate';
         if ($this->failurePoint === 'target') throw new DomainException('Database access was revoked.');
     }
-    public function backup(string $database, string $path): void
+    public function backup(string $database, string $path, string $type): void
     {
         $this->events[] = 'backup';
         if ($this->failurePoint === 'backup') throw new RuntimeException('Connection lost while backing up; secret=not-for-logs');
     }
-    public function verify(string $path): void
+    public function verify(string $path, string $database, string $type): array
     {
         $this->events[] = 'verify';
         if ($this->failurePoint === 'verify') throw new RuntimeException('Backup checksum failed.');
+        return [];
     }
 }
 
@@ -247,9 +248,9 @@ test('Restore requires a successful consistency check before recording success',
         public array $events = [];
         public bool $checkFails = false;
 
-        public function prepare(array $operation): array { $this->events[] = 'prepare'; return [['logical' => 'data']]; }
-        public function restore(array $operation, array $files): void { $this->events[] = 'restore'; }
-        public function check(string $database): void
+        public function prepare(array $operation): array { $this->events[] = 'prepare'; return ['files' => [['logical' => 'data']]]; }
+        public function restore(array $operation, array $plan): void { $this->events[] = 'restore'; }
+        public function check(string $database, array $plan): void
         {
             $this->events[] = 'check';
             if ($this->checkFails) throw new RuntimeException('DBCC raised an error.');
@@ -266,6 +267,39 @@ test('Restore requires a successful consistency check before recording success',
     check((new BackupRunner($store, $backups, $config, $logger, $restore))->runOnce());
     check(!$store->completed && $store->failure['status'] === 'needs_review');
     check($backups->events === []);
+});
+
+test('Point-in-time recovery requires a continuous chain and retains a base before the 72-hour window', static function (): void {
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    $format = static fn (int $hours): string => $now->modify("-{$hours} hours")->format('Y-m-d H:i:s.v');
+    $entry = static fn (string $id, string $type, string $first, string $last, ?string $valid): array => [
+        'id' => $id, 'operation_type' => $type, 'header' => ['family' => 'family', 'first_fork' => 'fork', 'fork' => 'fork',
+            'first_lsn' => str_pad($first, 25, '0', STR_PAD_LEFT), 'last_lsn' => str_pad($last, 25, '0', STR_PAD_LEFT),
+            'finished' => $format(80), 'last_valid' => $valid, 'point_in_time' => true],
+    ];
+    $base = $entry('base', 'base', '9000000000000000000000000', '9000000000000000000000001', null);
+    $first = $entry('first', 'log_backup', '9000000000000000000000000', '9000000000000000000000002', $format(74));
+    $last = $entry('last', 'log_backup', '9000000000000000000000002', '9000000000000000000000003', $format(2));
+    check(array_column(RecoveryPlan::at([$first, $last, $base], $format(72)), 'id') === ['base', 'first', 'last']);
+    check(RecoveryPlan::windows([$first, $last, $base])[0]['from'] >= $format(72));
+    expectException(static fn () => RecoveryPlan::at([$last, $base], $format(72)));
+    expectException(static fn () => RecoveryPlan::at([$first, $last, $base], $format(2)));
+    $last['header']['family'] = 'different';
+    expectException(static fn () => RecoveryPlan::at([$first, $last, $base], $format(72)));
+});
+
+test('Existing restore reuses its paths and rejects a file from another layout', static function (): void {
+    $current = [['file_id' => 1, 'type' => 0, 'physical_name' => 'C:\\Data\\original.mdf', 'file_guid' => 'file-a']];
+    $files = [['FileId' => 1, 'Type' => 'D', 'LogicalName' => 'OldName', 'UniqueId' => 'file-a', 'IsPresent' => 1]];
+    check(SqlServerRestoreExecutor::existingFiles($files, $current)[0]['path'] === $current[0]['physical_name']);
+    $files[0]['UniqueId'] = 'file-b';
+    expectException(static fn () => SqlServerRestoreExecutor::existingFiles($files, $current));
+});
+
+test('Recovery time uses the configured timezone and rejects a repeated local hour', static function (): void {
+    check(RecoveryPlan::requestedTime('2024-04-01T10:00:01', 'Asia/Kolkata') === '2024-04-01 04:30:01.000');
+    expectException(static fn () => RecoveryPlan::requestedTime('2024-11-03T01:30:00', 'America/New_York'));
+    expectException(static fn () => RecoveryPlan::requestedTime('2024-03-10T02:30:00', 'America/New_York'));
 });
 
 test('Inclusive local report dates use the correct UTC boundary across DST', static function (): void {

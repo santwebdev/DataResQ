@@ -20,7 +20,8 @@ final class WorkspaceSettings
 
     public function effective(array $settings): Config
     {
-        return $this->defaults->withWorkspace($settings['approved_databases'], $settings['backup_directory'], $settings['display_timezone']);
+        return $this->defaults->withWorkspace($settings['approved_databases'], $settings['backup_directory'],
+            $settings['display_timezone'], $settings['scheduled_databases']);
     }
 
     public function approvalCandidates(array $approved): array
@@ -29,12 +30,13 @@ final class WorkspaceSettings
         $discovered = array_column($databases, 'name');
         // Keep existing approvals manageable if the source becomes unavailable.
         foreach (array_diff($approved, $discovered) as $name) {
-            $databases[] = ['name' => $name, 'state_desc' => null, 'is_read_only' => null];
+            $databases[] = ['name' => $name, 'state_desc' => null, 'is_read_only' => null, 'recovery_model_desc' => null];
         }
         return $databases;
     }
 
-    public function save(array $approved, string $directory, string $timezone, string $revision, string $userId): bool
+    public function save(array $approved, string $directory, string $timezone, string $revision, string $userId,
+        array $scheduled = []): bool
     {
         if (!in_array($timezone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
             throw new DomainException('Choose a valid display timezone.');
@@ -51,15 +53,26 @@ final class WorkspaceSettings
             if ($revision !== (string) $previous['revision']) {
                 throw new DomainException('Configuration changed since you opened this page. Refresh it and try again.');
             }
-            $available = array_column($this->approvalCandidates($previous['approved_databases']), 'name');
+            $candidates = $this->approvalCandidates($previous['approved_databases']);
+            $available = array_column($candidates, 'name');
             foreach ($approved as $name) {
                 if (!is_string($name) || !in_array($name, $available, true)) {
                     throw new DomainException('Choose databases shown in Configuration. Refresh the list if it has changed.');
                 }
             }
+            $full = array_column(array_filter($candidates, static fn (array $row): bool => $row['recovery_model_desc'] === 'FULL'), 'name');
+            foreach ($scheduled as $name) {
+                if (!is_string($name) || !in_array($name, $approved, true)
+                    || (!in_array($name, $full, true) && !in_array($name, $previous['scheduled_databases'], true))) {
+                    throw new DomainException('Enable scheduled protection only for approved databases using FULL recovery.');
+                }
+            }
             $names = array_unique($approved);
             sort($names, SORT_STRING);
-            $values = ['approved_databases' => $names, 'backup_directory' => $directory, 'display_timezone' => $timezone];
+            $scheduled = array_unique($scheduled);
+            sort($scheduled, SORT_STRING);
+            $values = ['approved_databases' => $names, 'scheduled_databases' => $scheduled,
+                'backup_directory' => $directory, 'display_timezone' => $timezone];
             $nextRevision = $previous['revision'] + 1;
             unset($previous['revision']);
             if ($previous === $values) {
@@ -68,9 +81,9 @@ final class WorkspaceSettings
             }
 
             $statement = $this->pdo->prepare('UPDATE dbo.workspace_settings SET revision = ?, approved_databases = ?,
-                backup_directory = ?, display_timezone = ? WHERE id = 1');
+                backup_directory = ?, display_timezone = ?, scheduled_databases = ? WHERE id = 1');
             $statement->execute([$nextRevision, json_encode(['names' => $names], JSON_THROW_ON_ERROR),
-                $values['backup_directory'], $timezone]);
+                $values['backup_directory'], $timezone, json_encode($scheduled, JSON_THROW_ON_ERROR)]);
             $statement->closeCursor();
             $statement = $this->pdo->prepare('INSERT INTO dbo.settings_audit (revision, changed_by, previous_values, new_values)
                 VALUES (?, ?, ?, ?)');
@@ -102,7 +115,7 @@ final class WorkspaceSettings
     private function read(bool $lock): array
     {
         $hint = $lock ? ' WITH (UPDLOCK, HOLDLOCK)' : '';
-        $statement = $this->pdo->query('SELECT revision, approved_databases, backup_directory, display_timezone
+        $statement = $this->pdo->query('SELECT revision, approved_databases, backup_directory, display_timezone, scheduled_databases
             FROM dbo.workspace_settings' . $hint . ' WHERE id = 1');
         $row = $statement->fetch();
         $statement->closeCursor();
@@ -113,6 +126,8 @@ final class WorkspaceSettings
         return [
             'revision' => (int) $row['revision'],
             'approved_databases' => $approved,
+            'scheduled_databases' => array_values(array_intersect($approved,
+                json_decode($row['scheduled_databases'] ?? '[]', true, flags: JSON_THROW_ON_ERROR))),
             'backup_directory' => $row['backup_directory'] ?? $this->defaults->get('BACKUP_DIRECTORY'),
             'display_timezone' => $row['display_timezone'] ?? $this->defaults->get('APP_TIMEZONE', 'Asia/Kolkata'),
         ];

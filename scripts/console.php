@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use DataResQ\{BackupPath, BackupRunner, Config, Database, Logger, Security, SqlOperationStore, SqlServerBackupExecutor, SqlServerRestoreExecutor, WorkspaceSettings};
+use DataResQ\{BackupPath, BackupRunner, BackupSchedule, Config, Database, DatabaseCatalog, Logger, Security, SqlOperationStore, SqlServerBackupExecutor, SqlServerRestoreExecutor, WorkspaceSettings};
 
 /** @var Config $config */
 $config = require dirname(__DIR__) . '/src/bootstrap.php';
@@ -82,7 +82,7 @@ try {
                 $pdo->exec('CREATE DATABASE ' . Database::identifier($name));
             }
             $pdo = $database->connect();
-            foreach (['schema.sql', 'milestone2.sql'] as $file) {
+            foreach (['schema.sql', 'milestone2.sql', 'recovery.sql'] as $file) {
                 $sql = file_get_contents($config->root . '/database/' . $file);
                 if ($sql === false) throw new RuntimeException('Schema file is missing.');
                 foreach (preg_split('/^GO\s*$/mi', $sql) ?: [] as $batch) {
@@ -115,15 +115,31 @@ try {
             $target = $database->connect('master', true);
             $store = new SqlOperationStore($pdo);
             $settings = new WorkspaceSettings($pdo, $config);
+            $nextScheduleCheck = 0;
             fwrite(STDOUT, 'Worker ready. Press Ctrl+C to stop. Interrupted operations require manual review.' . PHP_EOL);
             do {
                 $effective = $settings->effective($settings->load());
-                $runner = new BackupRunner($store, new SqlServerBackupExecutor($target, $effective), $effective, $logger,
+                if (time() >= $nextScheduleCheck) {
+                    (new BackupSchedule($store, new DatabaseCatalog($target, $effective)))->enqueueDue($effective);
+                    $nextScheduleCheck = time() + 15;
+                }
+                $runner = new BackupRunner($store, new SqlServerBackupExecutor($target, $effective, $store), $effective, $logger,
                     new SqlServerRestoreExecutor($target, $effective, $store));
                 $worked = $runner->runOnce();
                 if ($worked) fwrite(STDOUT, gmdate('c') . ' Processed one operation. Check History for its result.' . PHP_EOL);
                 if (!$once && !$worked) sleep(3);
             } while (!$once);
+            break;
+        case 'recheck-media':
+            $id = $argv[2] ?? '';
+            if (!Security::uuidValid($id)) {
+                throw new RuntimeException('Usage: php scripts/console.php recheck-media BACKUP-UUID');
+            }
+            $pdo = $database->connect();
+            $settings = new WorkspaceSettings($pdo, $config);
+            $effective = $settings->effective($settings->load());
+            (new SqlServerRestoreExecutor($database->connect('master', true), $effective, new SqlOperationStore($pdo)))->recheck($id);
+            fwrite(STDOUT, 'Backup media verified and available for recovery.' . PHP_EOL);
             break;
         case 'close-job':
             $id = $argv[2] ?? '';
@@ -136,7 +152,7 @@ try {
             fwrite(STDOUT, $changed ? 'Operation closed as failed. No file was removed or retried.' . PHP_EOL : 'No running or unresolved operation matched.' . PHP_EOL);
             break;
         case 'help':
-            fwrite(STDOUT, "DataResQ console\n\n  check                  Check PHP, configuration and SQL connection\n  install                Create metadata database/tables (setup identity)\n  create-admin           Create a password-hashed administrator\n  worker [--once]        Process queued backups and restores\n  close-job UUID         Close a manually checked interrupted job\n");
+            fwrite(STDOUT, "DataResQ console\n\n  check                  Check PHP, configuration and SQL connection\n  install                Create metadata database/tables (setup identity)\n  create-admin           Create a password-hashed administrator\n  worker [--once]        Process scheduled and queued backups and restores\n  recheck-media UUID     Verify a catalogued backup after fixing file access\n  close-job UUID         Close a manually checked interrupted job\n");
             break;
         default:
             throw new RuntimeException('Unknown command. Run php scripts/console.php help.');

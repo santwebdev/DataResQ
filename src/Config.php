@@ -63,10 +63,16 @@ final class Config
         return $this->workspace['approved_databases'] ?? $this->initialDatabaseApprovals();
     }
 
-    public function withWorkspace(array $approved, string $directory, string $timezone): self
+    public function scheduledDatabases(): array
+    {
+        return $this->workspace['scheduled_databases'] ?? [];
+    }
+
+    public function withWorkspace(array $approved, string $directory, string $timezone, array $scheduled = []): self
     {
         return new self($this->values, $this->root, [
             'approved_databases' => $approved,
+            'scheduled_databases' => $scheduled,
             'BACKUP_DIRECTORY' => $directory,
             'APP_TIMEZONE' => $timezone,
         ]);

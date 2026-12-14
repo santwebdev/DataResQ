@@ -8,11 +8,14 @@ final class OperationReport
     public static function csv($output, iterable $operations, string $timezone): void
     {
         fwrite($output, "\xEF\xBB\xBF");
-        fputcsv($output, ['Operation ID', 'Type', 'Source database', 'Restore target', 'Status', 'Requested by',
+        fputcsv($output, ['Operation ID', 'Type', 'Source database', 'Restore target', 'Restore mode', "Recovery time ($timezone)", 'Status', 'Requested by',
             "Requested ($timezone)", "Started ($timezone)", "Finished ($timezone)", 'Result', 'Error reference'], escape: '');
         foreach ($operations as $operation) {
+            $mode = $operation['operation_type'] !== 'restore' ? ''
+                : (($operation['restore_mode'] ?? null) === 'existing' ? 'Overwrite existing' : 'New database');
             $row = [$operation['id'], OperationFilter::TYPES[$operation['operation_type']], $operation['database_name'],
-                $operation['restore_target'], $operation['status'], $operation['user_name'],
+                $operation['restore_target'], $mode, empty($operation['restore_at']) ? '' : timestamp($operation['restore_at'], $timezone),
+                $operation['status'], $operation['user_name'],
                 $operation['created_at'] ? timestamp($operation['created_at'], $timezone) : '',
                 $operation['started_at'] ? timestamp($operation['started_at'], $timezone) : '',
                 $operation['finished_at'] ? timestamp($operation['finished_at'], $timezone) : '',

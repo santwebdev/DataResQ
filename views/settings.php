@@ -25,6 +25,16 @@
                     <?php endforeach ?>
                     <?php if ($approvalCandidates === []): ?><p>No user databases are visible on this SQL Server.</p><?php endif ?>
                 </fieldset>
+                <fieldset class="approval-list">
+                    <legend>Scheduled database protection</legend>
+                    <p class="field-note">Enable a daily recovery full backup and a transaction log backup every 15 minutes on approved databases that use FULL recovery.</p>
+                    <?php foreach ($approvalCandidates as $database): ?>
+                        <?php $name = $database['name']; $enabled = in_array($name, $settingsData['scheduled_databases'] ?? [], true); ?>
+                        <?php if (($database['recovery_model_desc'] ?? null) !== 'FULL' && !$enabled) continue; ?>
+                        <label><input type="checkbox" name="scheduled[]" value="<?= e($name) ?>" <?= $enabled ? 'checked' : '' ?>>
+                            <span><?= e($name) ?></span></label>
+                    <?php endforeach ?>
+                </fieldset>
                 <label for="backup_directory">Backup directory on the SQL Server host</label>
                 <input id="backup_directory" name="backup_directory" maxlength="180" required value="<?= e($settingsData['backup_directory']) ?>">
                 <label for="display_timezone">Display timezone</label>
@@ -64,10 +74,10 @@
             <div class="table-wrap"><table>
                 <thead><tr><th>Changed by</th><th>Time</th><th>Setting</th><th>Previous value</th><th>New value</th></tr></thead>
                 <tbody>
-                <?php $labels = ['approved_databases' => 'Approved databases', 'backup_directory' => 'Backup directory', 'display_timezone' => 'Display timezone']; ?>
+                <?php $labels = ['approved_databases' => 'Approved databases', 'scheduled_databases' => 'Scheduled protection', 'backup_directory' => 'Backup directory', 'display_timezone' => 'Display timezone']; ?>
                 <?php foreach ($audit as $change): ?>
                     <?php foreach ($labels as $key => $label): ?>
-                        <?php $before = $change['previous_values'][$key]; $after = $change['new_values'][$key]; ?>
+                        <?php $before = $change['previous_values'][$key] ?? []; $after = $change['new_values'][$key] ?? []; ?>
                         <?php if ($before === $after) continue; ?>
                         <tr>
                             <td><?= e($change['user_name']) ?></td>

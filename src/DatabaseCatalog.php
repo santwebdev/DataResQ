@@ -13,7 +13,7 @@ final class DatabaseCatalog
     public function discover(): array
     {
         $metadata = $this->config->get('DB_DATABASE');
-        $statement = $this->pdo->prepare('SELECT name, state_desc, recovery_model_desc, is_read_only FROM sys.databases
+        $statement = $this->pdo->prepare('SELECT name, state_desc, recovery_model_desc, is_read_only, user_access_desc FROM sys.databases
             WHERE database_id > 4 AND database_id <> ISNULL(DB_ID(?), 0) ORDER BY name');
         $statement->execute([$metadata]);
         $rows = $statement->fetchAll();
@@ -63,5 +63,27 @@ final class DatabaseCatalog
             }
         }
         throw new DomainException('Choose an online, writable database from the approved database list.');
+    }
+
+    public function requireExistingRestoreTarget(string $name): array
+    {
+        foreach ($this->all() as $row) {
+            if ($row['name'] === $name && in_array($row['state_desc'], ['ONLINE', 'SUSPECT', 'RECOVERY_PENDING', 'OFFLINE'], true)) {
+                return $row;
+            }
+        }
+        throw new DomainException('Choose an approved existing database that is available for overwrite.');
+    }
+
+    public function recoveryIdentity(string $name): array
+    {
+        $query = $this->pdo->prepare('SELECT d.database_id, LOWER(CONVERT(varchar(36), r.family_guid)) AS family,
+            LOWER(CONVERT(varchar(36), r.recovery_fork_guid)) AS fork
+            FROM sys.databases d LEFT JOIN sys.database_recovery_status r ON d.database_id = r.database_id
+            WHERE d.name = ?');
+        $query->execute([$name]);
+        $row = $query->fetch();
+        $query->closeCursor();
+        return $row ?: [];
     }
 }

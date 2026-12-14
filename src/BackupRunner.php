@@ -19,24 +19,29 @@ final class BackupRunner
             return false;
         }
         $started = false;
-        $kind = ($operation['operation_type'] ?? 'backup') === 'restore' ? 'Restore' : 'Backup';
+        $type = $operation['operation_type'] ?? 'backup';
+        $kind = $type === 'restore' ? 'Restore' : 'Backup';
         try {
             if ($kind === 'Restore') {
                 $restore = $this->restore ?? throw new DomainException('This worker cannot process restores.');
-                $files = $restore->prepare($operation);
+                $plan = $restore->prepare($operation);
                 $started = true;
-                $restore->restore($operation, $files);
-                $restore->check($operation['restore_target']);
-                $operation['restored_files'] = $files;
+                $restore->restore($operation, $plan);
+                $restore->check($operation['restore_target'], $plan);
+                $operation['restored_files'] = $plan['files'];
             } else {
-                $expected = BackupPath::forOperation($this->config->get('BACKUP_DIRECTORY'), $operation['id']);
+                $expected = BackupPath::forOperation($this->config->get('BACKUP_DIRECTORY'), $operation['id'], $type);
                 if ($expected !== $operation['backup_path']) {
                     throw new DomainException('Backup folder changed or job path is invalid. Submit a new backup with the current configuration.');
                 }
-                $this->executor->assertTarget($operation['database_name']);
+                if (array_key_exists('created_by', $operation) && $operation['created_by'] === null
+                    && !in_array($operation['database_name'], $this->config->scheduledDatabases(), true)) {
+                    throw new DomainException('The scheduled backup was disabled before execution.');
+                }
+                $this->executor->assertTarget($operation['database_name'], $type);
                 $started = true;
-                $this->executor->backup($operation['database_name'], $expected);
-                $this->executor->verify($expected);
+                $this->executor->backup($operation['database_name'], $expected, $type);
+                $operation['media_header'] = $this->executor->verify($expected, $operation['database_name'], $type);
             }
             $this->store->succeed($operation);
         } catch (Throwable $error) {

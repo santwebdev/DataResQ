@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use DataResQ\{Auth, BackupPath, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, Security, SqlOperationStore, WorkspaceSettings};
+use DataResQ\{Auth, BackupPath, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, RecoveryPlan, Security, SqlOperationStore, WorkspaceSettings};
 
 ini_set('display_errors', '0');
 header_remove('X-Powered-By');
@@ -23,6 +23,7 @@ $error = null;
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
 $databases = $operations = $backups = $audit = [];
+$recoveryWindows = $restoreTargets = [];
 $approvalCandidates = null;
 $settingsData = null;
 $summary = array_fill_keys(OperationFilter::STATUSES, 0);
@@ -95,23 +96,51 @@ try {
                     if (!Security::uuidValid($requestKey)) {
                         throw new DomainException('Invalid operation request. Refresh the form.');
                     }
-                    $id = $store->byRequestKey($requestKey, $userId, $action);
+                    $id = $store->byRequestKey($requestKey, $userId);
                     if ($id === null && $action === 'backup') {
                         $source = Security::postString($_POST, 'database');
-                        $catalog->requireBackupTarget($source);
-                        $id = uuid();
-                        $path = BackupPath::forOperation($config->get('BACKUP_DIRECTORY'), $id);
-                        $id = $store->enqueue($source, $path, $userId, $requestKey, $id);
-                    } elseif ($id === null) {
-                        $backupId = Security::postString($_POST, 'backup_id');
-                        $target = trim(Security::postString($_POST, 'target'));
-                        $backup = Security::uuidValid($backupId) ? $store->verifiedBackup($backupId) : null;
-                        if ($backup === null || !DatabaseCatalog::permitted($backup['database_name'], $config->approvedDatabases(),
-                            $config->get('DB_DATABASE'))) {
-                            throw new DomainException('Choose a verified backup from an approved database.');
+                        $type = Security::postString($_POST, 'backup_type');
+                        if (!in_array($type, ['backup', 'base', 'log_backup'], true)) {
+                            throw new DomainException('Choose a valid backup type.');
                         }
-                        $catalog->requireNewRestoreTarget($target, $backup['database_name']);
-                        $id = $store->enqueueRestore($backup, $target, $userId, $requestKey, uuid());
+                        $row = $catalog->requireBackupTarget($source);
+                        if ($type !== 'backup' && $row['recovery_model_desc'] !== 'FULL') {
+                            throw new DomainException('Transaction log protection requires the FULL recovery model.');
+                        }
+                        $id = uuid();
+                        $path = BackupPath::forOperation($config->get('BACKUP_DIRECTORY'), $id, $type);
+                        $id = $store->enqueue($source, $path, $userId, $requestKey, $id, $type);
+                    } elseif ($id === null) {
+                        $mode = Security::postString($_POST, 'restore_mode');
+                        if (!in_array($mode, ['new', 'existing', 'point'], true)) {
+                            throw new DomainException('Choose a valid restore mode.');
+                        }
+                        $restoreAt = null;
+                        if ($mode === 'point') {
+                            $source = Security::postString($_POST, 'database');
+                            $catalog->requireExistingRestoreTarget($source);
+                            $restoreAt = RecoveryPlan::requestedTime(Security::postString($_POST, 'restore_at'), $timezone);
+                            $backup = RecoveryPlan::at($store->verifiedBackups([$source]), $restoreAt)[0];
+                        } else {
+                            $backupId = Security::postString($_POST, 'backup_id');
+                            $backup = Security::uuidValid($backupId) ? $store->verifiedBackup($backupId) : null;
+                            if ($backup === null || $backup['operation_type'] === 'log_backup'
+                                || !DatabaseCatalog::permitted($backup['database_name'], $config->approvedDatabases(), $config->get('DB_DATABASE'))) {
+                                throw new DomainException('Choose a verified full backup from an approved database.');
+                            }
+                        }
+                        if ($mode === 'new') {
+                            $target = trim(Security::postString($_POST, 'target'));
+                            $catalog->requireNewRestoreTarget($target, $backup['database_name']);
+                        } else {
+                            $target = $backup['database_name'];
+                            $catalog->requireExistingRestoreTarget($target);
+                            if (Security::postString($_POST, 'confirm_target') !== $target) {
+                                throw new DomainException('Enter the exact existing database name to confirm the overwrite.');
+                            }
+                        }
+                        $id = $store->enqueueRestore($backup, $target, $userId, $requestKey, uuid(),
+                            $mode === 'new' ? null : 'existing', $restoreAt);
                     }
                     $_SESSION['flash'] = ucfirst($action) . ' request recorded. Operation ID ' . $id;
                     redirect('history');
@@ -119,11 +148,12 @@ try {
                 if ($action === 'save-settings' && $page === 'settings') {
                     // A sentinel distinguishes an empty checklist from an incomplete form.
                     $approved = $_POST['approved'] ?? [];
-                    if (!is_array($approved) || Security::postString($_POST, 'approval_list') !== 'present') {
+                    $scheduled = $_POST['scheduled'] ?? [];
+                    if (!is_array($approved) || !is_array($scheduled) || Security::postString($_POST, 'approval_list') !== 'present') {
                         throw new DomainException('Invalid approved database selection.');
                     }
                     $changed = $settings->save($approved, Security::postString($_POST, 'backup_directory'),
-                        Security::postString($_POST, 'display_timezone'), Security::postString($_POST, 'revision'), $userId);
+                        Security::postString($_POST, 'display_timezone'), Security::postString($_POST, 'revision'), $userId, $scheduled);
                     $_SESSION['flash'] = $changed ? 'Configuration saved.' : 'Configuration is already up to date.';
                     redirect('settings');
                 }
@@ -156,7 +186,19 @@ try {
             $operations = iterator_to_array($store->matching(new OperationFilter(), 5));
         }
         if ($page === 'restore') {
-            $backups = $store->verifiedBackups($config->approvedDatabases());
+            $media = $store->verifiedBackups($config->approvedDatabases());
+            $backups = array_values(array_filter($media, static fn (array $backup): bool => $backup['operation_type'] !== 'log_backup'));
+            $byDatabase = [];
+            foreach ($media as $backup) {
+                $byDatabase[$backup['database_name']][] = $backup;
+            }
+            foreach ($catalog->all() as $row) {
+                if (in_array($row['state_desc'], ['ONLINE', 'SUSPECT', 'RECOVERY_PENDING', 'OFFLINE'], true)) {
+                    $name = $row['name'];
+                    $restoreTargets[] = $name;
+                    $recoveryWindows[$name] = RecoveryPlan::windows($byDatabase[$name] ?? []);
+                }
+            }
         }
         if ($page === 'settings') {
             $approvalCandidates = $settings->approvalCandidates($settingsData['approved_databases']);
