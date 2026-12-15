@@ -10,11 +10,10 @@ $selected = isset($_GET['database']) && is_string($_GET['database']) ? $_GET['da
         <?php if ($eligible === []): ?><p class="field-note">An online, writable database is required. Open <a class="text-link" href="<?= e(url('settings')) ?>">Configuration</a> to approve a source.</p><?php endif ?>
         <label for="backup_type">Backup type</label>
         <select id="backup_type" name="backup_type" required>
-            <option value="backup">Full backup (copy only)</option>
-            <option value="base" <?= ($_POST['backup_type'] ?? '') === 'base' ? 'selected' : '' ?>>Recovery full backup (.bak)</option>
+            <option value="base">Full backup (.bak)</option>
             <option value="log_backup" <?= ($_POST['backup_type'] ?? '') === 'log_backup' ? 'selected' : '' ?>>Transaction log backup (.trn)</option>
         </select>
-        <p class="field-note">Log backups require FULL recovery and a verified recovery full backup. Enable a recurring schedule in <a class="text-link" href="<?= e(url('settings')) ?>">Configuration</a>.</p>
+        <p class="field-note">Before taking log backups, verify a full backup with the database in FULL recovery. Enable a recurring schedule in <a class="text-link" href="<?= e(url('settings')) ?>">Configuration</a>.</p>
         <label for="destination">Backup folder</label><input id="destination" value="<?= e($config->get('BACKUP_DIRECTORY')) ?>" readonly>
         <div class="alert info">Keep the worker terminal running. The request stays queued until a worker picks it up.</div>
         <button class="button primary" type="submit" <?= $eligible === [] ? 'disabled' : '' ?>>Queue backup <span aria-hidden="true">→</span></button>

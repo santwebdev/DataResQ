@@ -1,6 +1,6 @@
 # DataResQ use cases
 
-DataResQ gives a local administrator one place to request SQL Server backups, restore them into a separate database, and review the outcome of each operation. The sample workflow uses `DataResQ_Demo` as the source and `DataResQ_Demo_Recovery` as the new target.
+DataResQ gives a local administrator one place to request SQL Server backups, restore a full backup to a new or existing database, and review the outcome of each operation. The sample workflow uses `DataResQ_Demo` as the source and `DataResQ_Demo_Recovery` as the new target.
 
 ## Actors
 
@@ -20,8 +20,8 @@ flowchart LR
     SQL[SQL Server]
     subgraph DataResQ
         Workspace[Sign in and view databases]
-        Backup[Queue a full backup]
-        Restore[Restore into a new database]
+        Backup[Queue full or log backup]
+        Restore[Restore a full backup]
         Reports[Review history and export reports]
         Settings[Edit settings and review audit]
         CLI[Install and resolve interrupted jobs]
@@ -83,7 +83,7 @@ flowchart LR
 
 1. Open **Create backup**, choose the source, and select **Queue backup**.
 2. Open **History** and identify the request by its operation ID.
-3. The worker rechecks the approval and destination, creates a full copy-only backup with checksums, and runs `RESTORE VERIFYONLY`.
+3. The worker rechecks the approval and destination, creates a regular full backup with checksums, and runs `RESTORE VERIFYONLY`.
 4. Open **Operation details** to see the recorded file path after the job succeeds.
 
 **Outcome** — A verified backup record becomes available on **Restore**. The request stays **Queued** until a worker claims it. A folder or approval change can cause a queued request to fail validation. An uncertain result after execution starts becomes **Needs review**. [Operation status and interruption handling](OPERATIONS.md#operation-status-and-interruption-handling)
@@ -150,3 +150,9 @@ flowchart LR
 4. Restart the worker and submit a fresh request if the operation is still needed.
 
 **Outcome** — The reviewed job is recorded as **Failed** and releases its reservation. The operator assesses any resulting files and databases separately. [Operations guide](OPERATIONS.md#operation-status-and-interruption-handling)
+
+## UC-10 Restore an existing database from a full backup
+
+1. Open **Restore existing database** and choose a known-good verified `.bak` by date.
+2. Type the original database name and queue the overwrite. The worker verifies the full backup and reuses the existing files when the identity and layout match.
+3. In **History**, confirm that the original database came online and passed `DBCC CHECKDB`.

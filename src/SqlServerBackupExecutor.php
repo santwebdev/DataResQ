@@ -19,18 +19,18 @@ final class SqlServerBackupExecutor implements BackupExecutor
     {
         $catalog = new DatabaseCatalog($this->pdo, $this->config);
         $row = $catalog->requireBackupTarget($database);
-        if ($type !== 'backup' && $row['recovery_model_desc'] !== 'FULL') {
+        if ($type === 'log_backup' && $row['recovery_model_desc'] !== 'FULL') {
             throw new DomainException('Transaction log protection requires the FULL recovery model.');
         }
         if ($type === 'log_backup' && $this->store->baselineAt($database, $catalog->recoveryIdentity($database)) === null) {
-            throw new DomainException('Create a verified recovery full backup for the current recovery chain first.');
+            throw new DomainException('Create a verified full backup with the database in FULL recovery first.');
         }
     }
 
     public function backup(string $database, string $path, string $type): void
     {
         $kind = $type === 'log_backup' ? 'LOG' : 'DATABASE';
-        $copyOnly = $type === 'backup' ? 'COPY_ONLY, ' : '';
+        $copyOnly = $type === 'backup' ? 'COPY_ONLY, ' : ''; // Honor copy-only requests already in the queue.
         Database::consume($this->media->execute('BACKUP ' . $kind . ' ' . Database::identifier($database)
             . ' TO DISK = ? WITH ' . $copyOnly . 'CHECKSUM, STOP_ON_ERROR, NOFORMAT, NOINIT', [$path]));
     }

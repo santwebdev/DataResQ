@@ -121,7 +121,7 @@ Keep both terminals open. The development server serves only `public/` and liste
 
 1. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with the app account you created.
 2. Open **Configuration** and confirm that `DataResQ_Demo` is checked. Then open **Databases** to confirm it is online.
-3. Open **Create backup**, select `DataResQ_Demo` and **Full backup (copy only)**, then select **Queue backup**.
+3. Open **Create backup**, select `DataResQ_Demo` and **Full backup (.bak)**, then select **Queue backup**.
 4. Open **History** and select **Refresh history** until the job shows **Succeeded**. Expand the job details and confirm that the listed `.bak` file exists in `C:\DataResQ\Backups`. A successful job means the worker completed the backup and SQL Server verified it with `RESTORE VERIFYONLY`.
 
 ### 7. Restore, validate, and export the result
@@ -147,34 +147,29 @@ Open **Create backup**, select an approved, online, writable source database, ch
 
 | Backup type | What it does | When to use it |
 | --- | --- | --- |
-| **Full backup (copy only)** | Creates a standalone full backup (`.bak`) without changing SQL Server's differential backup base. | Take a one-off snapshot or make a test copy. |
-| **Recovery full backup (.bak)** | Creates a regular full backup for an approved database in the `FULL` recovery model. | Establish or refresh the starting point for a recovery chain. |
-| **Transaction log backup (.trn)** | Captures transaction log records. Requires `FULL` recovery and a verified recovery full backup for the current chain. | Extend the range of times you can recover to. |
+| **Full backup (.bak)** | Creates a regular, restorable full backup. A full backup taken in `FULL` recovery also provides a baseline for DataResQ's log backups. | Create a backup for either restore mode or establish a log backup baseline. |
+| **Transaction log backup (.trn)** | Captures transaction log records. Requires `FULL` recovery and a verified full backup taken in that model for the current recovery chain. | Keep log media for DBA-managed recovery in SQL Server. |
 
-SQL Server writes the file with checksums. The worker runs `RESTORE VERIFYONLY` and reads the backup header before marking the job **Succeeded**. DataResQ records the file path and the media details used to validate later restores.
+SQL Server writes the file with checksums. The worker runs `RESTORE VERIFYONLY` and reads the backup header before marking the job **Succeeded**. Older copy-only full backups remain available for restores. A new regular full backup can change the differential base used by another backup tool. [SQL Server copy-only backups](https://learn.microsoft.com/en-us/sql/relational-databases/backup-restore/copy-only-backups-sql-server)
 
-### Build a recovery chain
+### Schedule full and log backups
 
-1. In **Configuration**, approve a database that uses SQL Server's `FULL` recovery model. For automatic backups, select it under **Scheduled database protection** and save. With the worker running, DataResQ establishes a recovery full backup, refreshes it daily, and queues transaction log backups at 15-minute intervals. Active jobs can delay the next scheduled backup.
-2. For manual protection, queue **Recovery full backup (.bak)** and wait for **Succeeded** in **History**. Then queue **Transaction log backup (.trn)**. Repeat the log backups to extend coverage.
-3. Open **Restore → Recorded recovery coverage**. On SQL Server 2022 or later, DataResQ shows the recoverable intervals from the last 72 hours in the configured display timezone. Each interval depends on a verified full backup followed by a continuous sequence of verified transaction log backups. If coverage has a gap, check History for failed jobs and whether another backup tool took a log backup in that interval.
-
-Keep the full backup that precedes the earliest recovery time you need and every required `.trn` file after it. The 72-hour display is a lookback window. DataResQ retains its backup files. [Scheduled protection and recovery](docs/OPERATIONS.md#scheduled-protection-and-recovery)
+1. In **Configuration**, approve a database that uses SQL Server's `FULL` recovery model. Select it under **Scheduled database protection** and save. With the worker running, DataResQ takes a full backup daily and queues transaction log backups at 15-minute intervals. Active jobs can delay the next scheduled backup.
+2. For manual log backups, queue **Full backup (.bak)** while the database uses `FULL` recovery. Wait for **Succeeded** in **History**, then queue **Transaction log backup (.trn)**.
 
 ### Choose a restore mode
 
 | Restore mode | What to select | Result |
 | --- | --- | --- |
 | **Restore to a new database** | Select a verified full backup and enter a unique database name. Select **Queue restore**. | Creates a copy with separate files in SQL Server's default data and log directories. |
-| **Restore existing database from a full backup** | Select a verified full backup for the original approved database. Type that database's name and select **Queue overwrite**. | Replaces the original database with the state captured by the full backup. |
-| **Restore existing database to a specific time** | Select the original database and enter a time within its recorded coverage in the displayed timezone. Type the database name and select **Queue overwrite**. | Restores a full backup and replays its verified transaction logs to the selected time using SQL Server's `STOPAT`. |
+| **Restore existing database** | Select a verified full backup for the original approved database. Type that database's name and select **Queue overwrite**. | Replaces the original database with the state captured by the full backup. |
 
-For an overwrite, use a maintenance window. The restore disconnects active users, and changes after the recovery point are lost from the original database. Before starting, the worker verifies the required media and checks the original database identity and file layout. Every restore is marked **Succeeded** only after the target comes online and passes `DBCC CHECKDB`.
+To recover from corruption using a backup taken three days earlier, select that day's verified `.bak` file if it is still available. The recovered data reflects the selected backup. For an overwrite, use a maintenance window. The worker checks the media, database identity and file layout before disconnecting users. Success requires an online target and a passing `DBCC CHECKDB`. [Scheduled protection and recovery](docs/OPERATIONS.md#scheduled-protection-and-recovery)
 
 ## Backup and restore logs
 
 - **History** tracks jobs from **Queued** through **Running** to **Succeeded**, **Failed**, or **Needs review**. From **Restore**, select **Restore history** to show restore jobs. Expand **Operation details** for the job ID, backup path, start and finish times, and restored file paths when available. The row shows the result and any error reference.
-- **Reports** filters operations by type, status, and request dates in the display timezone. **Download CSV** exports all matching rows, including restore mode and recovery time when available. **Print view** opens the matching results for printing or saving as PDF.
+- **Reports** filters operations by type, status, and request dates in the display timezone. **Download CSV** exports all matching rows, including restore mode. **Print view** opens the matching results for printing or saving as PDF.
 - **Configuration → Configuration changes** shows the latest 50 saved changes, including the administrator, timestamp, and before and after values for the database approvals, scheduled protection, backup directory, and display timezone.
 
 For a failed job, look up its **Reference** in the private application log from PowerShell. Use the SQLSTATE and native error code, when present, with the time and database from History to check SQL Server's error log.

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use DataResQ\{BackupExecutor, BackupPath, BackupRunner, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, OperationStore, RecoveryPlan, RestoreExecutor, Security, SqlServerRestoreExecutor};
+use DataResQ\{BackupExecutor, BackupPath, BackupRunner, Config, Database, DatabaseCatalog, Logger, OperationFilter, OperationReport, OperationStore, RestoreExecutor, Security, SqlServerRestoreExecutor};
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
@@ -269,25 +269,6 @@ test('Restore requires a successful consistency check before recording success',
     check($backups->events === []);
 });
 
-test('Point-in-time recovery requires a continuous chain and retains a base before the 72-hour window', static function (): void {
-    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
-    $format = static fn (int $hours): string => $now->modify("-{$hours} hours")->format('Y-m-d H:i:s.v');
-    $entry = static fn (string $id, string $type, string $first, string $last, ?string $valid): array => [
-        'id' => $id, 'operation_type' => $type, 'header' => ['family' => 'family', 'first_fork' => 'fork', 'fork' => 'fork',
-            'first_lsn' => str_pad($first, 25, '0', STR_PAD_LEFT), 'last_lsn' => str_pad($last, 25, '0', STR_PAD_LEFT),
-            'finished' => $format(80), 'last_valid' => $valid, 'point_in_time' => true],
-    ];
-    $base = $entry('base', 'base', '9000000000000000000000000', '9000000000000000000000001', null);
-    $first = $entry('first', 'log_backup', '9000000000000000000000000', '9000000000000000000000002', $format(74));
-    $last = $entry('last', 'log_backup', '9000000000000000000000002', '9000000000000000000000003', $format(2));
-    check(array_column(RecoveryPlan::at([$first, $last, $base], $format(72)), 'id') === ['base', 'first', 'last']);
-    check(RecoveryPlan::windows([$first, $last, $base])[0]['from'] >= $format(72));
-    expectException(static fn () => RecoveryPlan::at([$last, $base], $format(72)));
-    expectException(static fn () => RecoveryPlan::at([$first, $last, $base], $format(2)));
-    $last['header']['family'] = 'different';
-    expectException(static fn () => RecoveryPlan::at([$first, $last, $base], $format(72)));
-});
-
 test('Existing restore reuses its paths and rejects a file from another layout', static function (): void {
     $current = [['file_id' => 1, 'type' => 0, 'physical_name' => 'C:\\Data\\original.mdf', 'file_guid' => 'file-a']];
     $files = [['FileId' => 1, 'Type' => 'D', 'LogicalName' => 'OldName', 'UniqueId' => 'file-a', 'IsPresent' => 1]];
@@ -296,10 +277,11 @@ test('Existing restore reuses its paths and rejects a file from another layout',
     expectException(static fn () => SqlServerRestoreExecutor::existingFiles($files, $current));
 });
 
-test('Recovery time uses the configured timezone and rejects a repeated local hour', static function (): void {
-    check(RecoveryPlan::requestedTime('2024-04-01T10:00:01', 'Asia/Kolkata') === '2024-04-01 04:30:01.000');
-    expectException(static fn () => RecoveryPlan::requestedTime('2024-11-03T01:30:00', 'America/New_York'));
-    expectException(static fn () => RecoveryPlan::requestedTime('2024-03-10T02:30:00', 'America/New_York'));
+test('The full-backup filter includes regular and legacy copy-only backups', static function (): void {
+    $filter = new OperationFilter(['type' => 'backup', 'status' => 'succeeded']);
+    check(str_contains($filter->where, "o.operation_type IN ('backup', 'base')"));
+    check($filter->parameters === ['succeeded']);
+    check((new OperationFilter(['type' => 'base']))->values['type'] === 'backup');
 });
 
 test('Inclusive local report dates use the correct UTC boundary across DST', static function (): void {
@@ -345,6 +327,7 @@ test('Every page template renders without PHP warnings', static function () use 
     $pageNumber = 1;
     $hasNext = $print = false;
     $backups = [['id' => uuid(), 'database_name' => '<Demo>', 'verified_at' => '2026-12-08 10:00:00']];
+    $restoreTargets = ['<Demo>'];
     $approvalCandidates = [
         ['name' => 'DataResQ_Demo', 'state_desc' => 'ONLINE', 'is_read_only' => 0],
         ['name' => 'New source', 'state_desc' => 'ONLINE', 'is_read_only' => 1],
@@ -370,6 +353,14 @@ test('Every page template renders without PHP warnings', static function () use 
             } finally { ob_end_clean(); }
             check(strlen($content) > 0);
             check(!str_contains($content, '<unsafe>'));
+            if ($view === 'backup') {
+                check(str_contains($content, 'Full backup (.bak)') && !str_contains($content, '<option value="backup"'));
+                check(str_contains($content, 'Transaction log backup (.trn)'));
+            }
+            if ($view === 'restore') {
+                check(str_contains($content, 'value="new"') && str_contains($content, 'value="existing"'));
+                check(!str_contains($content, 'value="point"') && !str_contains($content, 'name="restore_at"'));
+            }
             if ($view === 'settings') {
                 check(preg_match('/value="DataResQ_Demo"\s+checked/', $content) === 1);
                 check(preg_match('/value="New source"\s*>/', $content) === 1);

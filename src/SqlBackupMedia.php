@@ -53,44 +53,19 @@ final class SqlBackupMedia
             throw new DomainException('The file does not contain the expected verified DataResQ backup set.');
         }
 
-        $hasRecoveryTime = array_key_exists('LastValidRestoreTime', $row);
-        $times = $hasRecoveryTime ? $this->read("SELECT
-            CONVERT(varchar(23), SWITCHOFFSET(CAST(? AS datetime2(3)) AT TIME ZONE CURRENT_TIMEZONE_ID(), '+00:00'), 121) AS finished,
-            CONVERT(varchar(23), SWITCHOFFSET(CAST(? AS datetime2(3)) AT TIME ZONE CURRENT_TIMEZONE_ID(), '+00:00'), 121) AS last_valid",
-            [$row['BackupFinishDate'], $row['LastValidRestoreTime']])[0] : ['finished' => null, 'last_valid' => null];
+        $finished = array_key_exists('TimeZone', $row) ? $this->read("SELECT
+            CONVERT(varchar(23), SWITCHOFFSET(CAST(? AS datetime2(3)) AT TIME ZONE CURRENT_TIMEZONE_ID(), '+00:00'), 121) AS finished",
+            [$row['BackupFinishDate']])[0]['finished'] : null;
         return [
             'set' => self::guid($row['BackupSetGUID']),
             'family' => self::guid($row['FamilyGUID']),
             'first_fork' => self::guid($row['FirstRecoveryForkID']),
             'fork' => self::guid($row['RecoveryForkID']),
-            'fork_point_lsn' => $row['ForkPointLSN'] === null ? null : self::lsn((string) $row['ForkPointLSN']),
             'first_lsn' => self::lsn((string) $row['FirstLSN']),
             'last_lsn' => self::lsn((string) $row['LastLSN']),
-            'finished' => $times['finished'],
-            'last_valid' => $times['last_valid'],
-            'point_in_time' => $hasRecoveryTime && ($row['RecoveryModel'] ?? '') === 'FULL' && empty($row['HasBulkLoggedData']),
+            'finished' => $finished,
+            'recovery_model' => $row['RecoveryModel'],
         ];
-    }
-
-    public function stopAt(string $utc): string
-    {
-        $row = $this->read("SELECT CONVERT(varchar(23), CAST(t.local_time AS datetime2(3)), 126) AS stop_at,
-            DATEPART(TZOFFSET, t.local_time) AS current_offset,
-            DATEPART(TZOFFSET, DATEADD(day, -1, t.utc_time) AT TIME ZONE CURRENT_TIMEZONE_ID()) AS earlier_offset,
-            DATEPART(TZOFFSET, DATEADD(day, 1, t.utc_time) AT TIME ZONE CURRENT_TIMEZONE_ID()) AS later_offset
-            FROM (SELECT u.utc_time, u.utc_time AT TIME ZONE CURRENT_TIMEZONE_ID() AS local_time
-                FROM (SELECT CAST(? AS datetime2(3)) AT TIME ZONE 'UTC' AS utc_time) u) t", [$utc])[0];
-        foreach (array_unique([$row['earlier_offset'], $row['later_offset']]) as $offset) {
-            if ($offset === $row['current_offset']) {
-                continue;
-            }
-            $alternate = $this->read('SELECT CONVERT(varchar(23), CAST(TODATETIMEOFFSET(CAST(? AS datetime2(3)), CAST(? AS int))
-                AT TIME ZONE CURRENT_TIMEZONE_ID() AS datetime2(3)), 126) AS local_time', [$row['stop_at'], $offset])[0];
-            if ($alternate['local_time'] === $row['stop_at']) {
-                throw new DomainException('Choose a recovery time outside the SQL Server daylight-saving transition.');
-            }
-        }
-        return $row['stop_at'];
     }
 
     private static function guid(mixed $value): string

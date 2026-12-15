@@ -12,16 +12,16 @@ final class SqlOperationStore implements OperationStore
 {
     public function __construct(private PDO $pdo) {}
 
-    public function enqueue(string $database, string $path, string $userId, string $requestKey, string $id, string $type = 'backup'): string
+    public function enqueue(string $database, string $path, string $userId, string $requestKey, string $id, string $type = 'base'): string
     {
         return $this->enqueueOperation($database, $path, $userId, $requestKey, $id, $type);
     }
 
     public function enqueueRestore(array $backup, string $target, string $userId, string $requestKey, string $id,
-        ?string $mode = null, ?string $restoreAt = null): string
+        ?string $mode = null): string
     {
         return $this->enqueueOperation($backup['database_name'], $backup['backup_path'], $userId, $requestKey,
-            $id, 'restore', $target, $backup['id'], $mode, $restoreAt);
+            $id, 'restore', $target, $backup['id'], $mode);
     }
 
     public function enqueueScheduled(string $database, string $directory, string $type): void
@@ -31,7 +31,7 @@ final class SqlOperationStore implements OperationStore
     }
 
     private function enqueueOperation(string $database, string $path, ?string $userId, string $requestKey, string $id,
-        string $type, ?string $target = null, ?string $backupId = null, ?string $mode = null, ?string $restoreAt = null): ?string
+        string $type, ?string $target = null, ?string $backupId = null, ?string $mode = null): ?string
     {
         $this->pdo->beginTransaction();
         try {
@@ -60,9 +60,9 @@ final class SqlOperationStore implements OperationStore
                 return null;
             }
             $statement = $this->pdo->prepare('INSERT INTO dbo.operations (id, request_key, database_name, backup_path,
-                created_by, operation_type, restore_target, restore_backup_id, restore_mode, restore_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-            $statement->execute([$id, $requestKey, $database, $path, $userId, $type, $target, $backupId, $mode, $restoreAt]);
+                created_by, operation_type, restore_target, restore_backup_id, restore_mode)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $statement->execute([$id, $requestKey, $database, $path, $userId, $type, $target, $backupId, $mode]);
             $statement->closeCursor();
             $this->pdo->commit();
         } catch (Throwable $error) {
@@ -120,7 +120,9 @@ final class SqlOperationStore implements OperationStore
         try {
             while ($row = $statement->fetch()) {
                 $header = self::decodeHeader($row)['header'];
-                if ($header !== null && $header['family'] === ($identity['family'] ?? null)
+                // Existing regular full backups were only allowed in FULL recovery.
+                if ($header !== null && ($header['recovery_model'] ?? 'FULL') === 'FULL'
+                    && $header['family'] === ($identity['family'] ?? null)
                     && $header['fork'] === ($identity['fork'] ?? null)) {
                     return $row['verified_at'];
                 }

@@ -21,7 +21,7 @@ Local evidence generated during the run is under `storage/evidence/`. It contain
 
 ## Repeatable demo
 
-Run `php tests/sql_recovery.php --run` against a local SQL Server 2022 or newer development instance. It creates disposable source, restore, and metadata databases and writes test media to the configured backup folder. It checks duplicate schedule submissions, a two-log point-in-time restore, restore to a new database, preflight rejection of missing media, recovery of an offline database using its original files, and the reservation left by interrupted log replay. The PHP unit suite exercises the 72-hour boundary with recorded timestamps so the test need not wait three days.
+Run `php tests/sql_recovery.php --run` against a local development SQL Server. It creates disposable source, restore, and metadata databases and uses the configured backup folder. It checks regular full backups in `SIMPLE` and `FULL` recovery, schedule deduplication, verified log capture, and both full-backup restore modes. It also checks old copy-only media, rejection of missing media and previously queued specific-time requests before overwrite, and the reservation left by an interrupted restore.
 
 The [use-case guide](USE_CASES.md) lists the expected outcome and failure paths for each workflow.
 

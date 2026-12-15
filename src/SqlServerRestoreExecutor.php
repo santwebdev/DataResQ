@@ -3,8 +3,6 @@ declare(strict_types=1);
 
 namespace DataResQ;
 
-use DateTimeImmutable;
-use DateTimeZone;
 use DomainException;
 use PDO;
 use PDOException;
@@ -21,6 +19,9 @@ final class SqlServerRestoreExecutor implements RestoreExecutor
 
     public function prepare(array $operation): array
     {
+        if (($operation['restore_at'] ?? null) !== null) {
+            throw new DomainException('This queued restore requests a specific time. Submit a new restore using a verified full backup.');
+        }
         $source = $operation['database_name'];
         $target = $operation['restore_target'];
         if (!DatabaseCatalog::permitted($source, $this->config->approvedDatabases(), $this->config->get('DB_DATABASE'))) {
@@ -67,20 +68,7 @@ final class SqlServerRestoreExecutor implements RestoreExecutor
         }
         $identity['family'] = $header['family'];
         $identity['primary_file'] = $samePrimary ? $primary : null;
-        $logs = [];
-        $stopAt = null;
-        if ($operation['restore_at'] !== null) {
-            $utc = (new DateTimeImmutable($operation['restore_at'], new DateTimeZone('UTC')))->format('Y-m-d H:i:s.v');
-            $stopAt = $this->media->stopAt($utc);
-            $sequence = RecoveryPlan::at($this->store->verifiedBackups([$source]), $utc, $backup['id']);
-            foreach (array_slice($sequence, 1) as $log) {
-                $this->validateMedia($log);
-                $logFiles = $this->media->read('RESTORE FILELISTONLY FROM DISK = ? WITH FILE = 1', [$log['backup_path']]);
-                self::existingFiles($logFiles, $current, false);
-                $logs[] = $log['backup_path'];
-            }
-        }
-        return ['files' => $files, 'identity' => $identity, 'database' => $database, 'logs' => $logs, 'stop_at' => $stopAt];
+        return ['files' => $files, 'identity' => $identity, 'database' => $database];
     }
 
     private function validateMedia(array $backup): array
@@ -91,7 +79,8 @@ final class SqlServerRestoreExecutor implements RestoreExecutor
                 throw new DomainException('The backup file does not match its recorded operation.');
             }
             $header = $this->media->header($path, $backup['database_name'], $backup['operation_type']);
-            if ($backup['header'] !== null && $header !== $backup['header']) {
+            $recorded = $backup['header'];
+            if ($recorded !== null && array_intersect_key($recorded, $header) !== array_intersect_key($header, $recorded)) {
                 throw new DomainException('The backup file does not match its recorded header.');
             }
             $this->media->verify($path);
@@ -128,7 +117,7 @@ final class SqlServerRestoreExecutor implements RestoreExecutor
             && BackupPath::forOperation(substr($path, 0, $separator + 1), $operationId, $type) === $path;
     }
 
-    public static function existingFiles(array $rows, array $current, bool $requirePresent = true): array
+    public static function existingFiles(array $rows, array $current): array
     {
         $current = array_column($current, null, 'file_id');
         $files = [];
@@ -137,9 +126,8 @@ final class SqlServerRestoreExecutor implements RestoreExecutor
             $id = (int) $row['FileId'];
             $file = $current[$id] ?? null;
             if ($file === null || isset($files[$id]) || !isset($types[$row['Type']]) || $types[$row['Type']] !== (int) $file['type']
-                || ($requirePresent && empty($row['IsPresent'])) || $row['LogicalName'] === '' || $file['physical_name'] === ''
-                || (isset($row['UniqueId'], $file['file_guid']) && strcasecmp($row['UniqueId'], $file['file_guid']) !== 0)
-                || (!$requirePresent && isset($row['DropLSN']) && trim((string) $row['DropLSN'], '0') !== '')) {
+                || empty($row['IsPresent']) || $row['LogicalName'] === '' || $file['physical_name'] === ''
+                || (isset($row['UniqueId'], $file['file_guid']) && strcasecmp($row['UniqueId'], $file['file_guid']) !== 0)) {
                 throw new DomainException('The backup file layout is incompatible with the existing database paths.');
             }
             $files[$id] = ['logical' => $row['LogicalName'], 'path' => $file['physical_name'], 'id' => $id];
@@ -222,17 +210,9 @@ final class SqlServerRestoreExecutor implements RestoreExecutor
         $sql .= " THROW 50004, 'The overwrite target changed after validation.', 1;
             IF EXISTS (SELECT 1 FROM sys.databases WHERE database_id = @id AND state_desc = 'ONLINE')
                 ALTER DATABASE " . $target . ' SET SINGLE_USER WITH ROLLBACK IMMEDIATE;';
-        $logs = $plan['logs'];
-        $initial = $logs === [] ? 'RECOVERY, RESTRICTED_USER' : 'NORECOVERY';
         $sql .= ' RESTORE DATABASE ' . $target . ' FROM DISK = ? WITH FILE = 1, REPLACE, CHECKSUM, STOP_ON_ERROR, '
-            . $initial . ', ' . self::moves($plan['files']);
+            . 'RECOVERY, RESTRICTED_USER, ' . self::moves($plan['files']);
         Database::consume($this->media->execute($sql, [$operation['backup_path']]));
-        foreach ($logs as $index => $path) {
-            $finish = $index === array_key_last($logs) ? 'RECOVERY, RESTRICTED_USER' : 'NORECOVERY';
-            Database::consume($this->media->execute('RESTORE LOG ' . $target
-                . ' FROM DISK = ? WITH FILE = 1, CHECKSUM, STOP_ON_ERROR, ' . $finish . ', STOPAT = '
-                . Database::literal($plan['stop_at']), [$path]));
-        }
     }
 
     public function check(string $database, array $plan): void

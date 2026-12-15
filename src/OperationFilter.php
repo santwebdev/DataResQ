@@ -10,7 +10,8 @@ use DomainException;
 final class OperationFilter
 {
     public const STATUSES = ['queued', 'running', 'succeeded', 'failed', 'needs_review'];
-    public const TYPES = ['backup' => 'Full backup', 'base' => 'Recovery full backup', 'log_backup' => 'Transaction log backup', 'restore' => 'Restore'];
+    public const TYPES = ['backup' => 'Full backup (copy-only)', 'base' => 'Full backup', 'log_backup' => 'Transaction log backup', 'restore' => 'Restore'];
+    public const FILTER_TYPES = ['backup' => 'Full backup', 'log_backup' => 'Transaction log backup', 'restore' => 'Restore'];
 
     public readonly array $values;
     public readonly array $parameters;
@@ -29,7 +30,10 @@ final class OperationFilter
         if ($values['status'] !== '' && !in_array($values['status'], self::STATUSES, true)) {
             throw new DomainException('Choose a valid operation status.');
         }
-        if ($values['type'] !== '' && !isset(self::TYPES[$values['type']])) {
+        if ($values['type'] === 'base') {
+            $values['type'] = 'backup';
+        }
+        if ($values['type'] !== '' && !isset(self::FILTER_TYPES[$values['type']])) {
             throw new DomainException('Choose a valid operation type.');
         }
 
@@ -43,11 +47,15 @@ final class OperationFilter
 
         $criteria = [];
         $parameters = [];
-        foreach (['status' => 'o.status = ?', 'type' => 'o.operation_type = ?'] as $key => $sql) {
-            if ($values[$key] !== '') {
-                $criteria[] = $sql;
-                $parameters[] = $values[$key];
-            }
+        if ($values['status'] !== '') {
+            $criteria[] = 'o.status = ?';
+            $parameters[] = $values['status'];
+        }
+        if ($values['type'] === 'backup') {
+            $criteria[] = "o.operation_type IN ('backup', 'base')";
+        } elseif ($values['type'] !== '') {
+            $criteria[] = 'o.operation_type = ?';
+            $parameters[] = $values['type'];
         }
         if ($from !== null) {
             $criteria[] = 'o.created_at >= ?';

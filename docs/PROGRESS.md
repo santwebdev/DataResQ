@@ -5,8 +5,9 @@ DataResQ’s backup, restore, reporting, and configuration workflows are impleme
 | Deliverable | Status |
 | --- | --- |
 | Administrator sign-in, sessions, CSRF, and approved database listing | Implemented |
-| Queued copy-only backups and checksum verification | Verified with SQL Server and two worker processes |
+| Regular full and transaction log backups with checksum verification | Verified with SQL Server, including scheduled full backups and log capture |
 | Restore to a new database with logical file mapping | Verified with an isolated demo copy |
+| Restore to the existing database from a verified full backup | Verified offline with the original filenames and older copy-only media |
 | Recovery validation | Three customer rows matched the source and an independent `DBCC CHECKDB` returned no errors |
 | Operation history, date filters, CSV export, and printable reports | Verified through authenticated HTTP requests |
 | Editable workspace settings and audit trail | Verified saves, approval enforcement, stale-write protection, and no-op saves |

@@ -27,7 +27,7 @@
                 </fieldset>
                 <fieldset class="approval-list">
                     <legend>Scheduled database protection</legend>
-                    <p class="field-note">Enable a daily recovery full backup and a transaction log backup every 15 minutes on approved databases that use FULL recovery.</p>
+                    <p class="field-note">Enable a daily full backup and a transaction log backup every 15 minutes on approved databases that use FULL recovery.</p>
                     <?php foreach ($approvalCandidates as $database): ?>
                         <?php $name = $database['name']; $enabled = in_array($name, $settingsData['scheduled_databases'] ?? [], true); ?>
                         <?php if (($database['recovery_model_desc'] ?? null) !== 'FULL' && !$enabled) continue; ?>

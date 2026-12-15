@@ -3,7 +3,7 @@
     <label for="type">Operation
         <select id="type" name="type">
             <option value="">All operations</option>
-            <?php foreach (\DataResQ\OperationFilter::TYPES as $value => $label): ?>
+            <?php foreach (\DataResQ\OperationFilter::FILTER_TYPES as $value => $label): ?>
                 <option value="<?= e($value) ?>" <?= ($filters['type'] ?? '') === $value ? 'selected' : '' ?>><?= e($label) ?></option>
             <?php endforeach ?>
         </select>
